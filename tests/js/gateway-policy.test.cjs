@@ -60,7 +60,7 @@ test('A desktop endpoint update replaces older browser connection settings', () 
         configUpdatedAt: 200, provider: 'openai', url: 'https://new.example/v1',
         model: 'Ripple', sslVerify: true,
     }, {
-        savedAt: 100, provider: 'openai', url: 'https://old.example/v1',
+        savedAt: 300, provider: 'openai', url: 'https://old.example/v1',
         model: 'Old', sslVerify: false,
     });
     assert.equal(context.ollamaUrlInput.value, 'https://new.example/v1');
@@ -72,7 +72,7 @@ test('Recent browser connection settings remain selected', () => {
         configUpdatedAt: 200, provider: 'openai', url: 'https://new.example/v1',
         sslVerify: true,
     }, {
-        savedAt: 300, provider: 'openai', url: 'https://custom.example/v1',
+        configUpdatedAtApplied: 200, savedAt: 300, provider: 'openai', url: 'https://custom.example/v1',
         sslVerify: false,
     });
     assert.equal(context.ollamaUrlInput.value, 'https://custom.example/v1');

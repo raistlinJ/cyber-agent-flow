@@ -749,6 +749,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 toolGuideSelections: _toolGuideSelections,
                 toolsJson: toolsJsonArea?.value || '',
                 activeConfigSubtab: document.querySelector('.config-subtab-btn.active')?.dataset.configTarget || 'config-runtime-panel',
+                configUpdatedAtApplied: Number(JSON.parse(document.getElementById('cli-config-defaults')?.textContent || '{}').configUpdatedAt || 0),
                 savedAt: Date.now(),
             };
 
@@ -789,7 +790,7 @@ document.addEventListener('DOMContentLoaded', () => {
             // A desktop route update changes cli.json after the browser saved its
             // connection settings. Keep other browser preferences and use the new
             // provider settings on the next page load.
-            if (Number(cliDefaults.configUpdatedAt) > Number(payload.savedAt || 0)) {
+            if (Number(cliDefaults.configUpdatedAt) > Number(payload.configUpdatedAtApplied || 0)) {
                 for (const key of ['provider', 'url', 'model', 'sslVerify']) {
                     if (Object.prototype.hasOwnProperty.call(cliDefaults, key)) {
                         payload[key] = cliDefaults[key];
