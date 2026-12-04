@@ -1706,10 +1706,11 @@ def _log_request_end(response):
     return response
 
 def _web_cli_defaults():
-    """Non-secret first-visit defaults; browser-saved settings take precedence."""
+    """Non-secret defaults, including when the provisioned config last changed."""
     from pathlib import Path
+    config_path = Path(__file__).parent / 'configs' / 'cli.json'
     try:
-        config = json.loads((Path(__file__).parent / 'configs' / 'cli.json').read_text(encoding='utf-8'))
+        config = json.loads(config_path.read_text(encoding='utf-8'))
         if not isinstance(config, dict):
             return {}
     except (OSError, ValueError):
@@ -1719,6 +1720,7 @@ def _web_cli_defaults():
               'max_turns': 'maxTurns', 'tool_timeout': 'toolTimeout'}
     defaults = {target: config[source] for source, target in fields.items()
                 if source in config and isinstance(config[source], (str, int, float, bool))}
+    defaults['configUpdatedAt'] = int(config_path.stat().st_mtime * 1000)
     # API keys (including environment-derived keys) never enter the page.
     from urllib.parse import urlsplit
     try:

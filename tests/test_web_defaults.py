@@ -14,6 +14,7 @@ def test_gateway_defaults_are_exposed_and_applied_to_saved_session_policy(tmp_pa
     }
     config_path.write_text(json.dumps(config))
     defaults = app._web_cli_defaults()
+    assert defaults['configUpdatedAt'] == int(config_path.stat().st_mtime * 1000)
     assert defaults['policyDraft'] == config['network_policy']
     assert defaults['llmRouteGateway'] == '192.168.80.2'
     assert defaults['llmRouteGatewayAdded'] is True

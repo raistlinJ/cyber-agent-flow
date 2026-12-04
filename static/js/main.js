@@ -786,6 +786,17 @@ document.addEventListener('DOMContentLoaded', () => {
                 return false;
             }
 
+            // A desktop route update changes cli.json after the browser saved its
+            // connection settings. Keep other browser preferences and use the new
+            // provider settings on the next page load.
+            if (Number(cliDefaults.configUpdatedAt) > Number(payload.savedAt || 0)) {
+                for (const key of ['provider', 'url', 'model', 'sslVerify']) {
+                    if (Object.prototype.hasOwnProperty.call(cliDefaults, key)) {
+                        payload[key] = cliDefaults[key];
+                    }
+                }
+            }
+
             const restoredProvider = normalizeProvider(payload.provider);
             if (providerSelect) {
                 providerSelect.value = restoredProvider;

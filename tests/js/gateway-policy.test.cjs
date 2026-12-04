@@ -14,7 +14,8 @@ function restore(defaults, saved) {
         localStorage: { getItem: () => saved ? JSON.stringify(saved) : null },
         sessionStorage: { getItem: () => null },
         document: { getElementById: id => id === 'cli-config-defaults' ? { textContent: JSON.stringify(defaults) } : null },
-        providerSelect: null, ollamaUrlInput: null, sslVerifyToggle: null,
+        providerSelect: { value: '', dataset: {} }, ollamaUrlInput: { value: '' },
+        sslVerifyToggle: { checked: true },
         maxTurnsInput: null, toolTimeoutInput: null, kaliCommandType: null,
         toolsJsonArea: null, modelSelect: null, toolCheckboxes: [], policyEntryTypeInputs: [],
         normalizeProvider: value => value, normalizePolicy: value => value,
@@ -52,4 +53,28 @@ test('A gateway exclusion originally entered by the user survives a route change
         llmRouteGateway: '192.168.80.2', llmRouteGatewayAdded: false,
     });
     assert.deepEqual(Array.from(context._policyDraft.disallow), ['192.168.80.2', '192.168.80.3']);
+});
+
+test('A desktop endpoint update replaces older browser connection settings', () => {
+    const context = restore({
+        configUpdatedAt: 200, provider: 'openai', url: 'https://new.example/v1',
+        model: 'Ripple', sslVerify: true,
+    }, {
+        savedAt: 100, provider: 'openai', url: 'https://old.example/v1',
+        model: 'Old', sslVerify: false,
+    });
+    assert.equal(context.ollamaUrlInput.value, 'https://new.example/v1');
+    assert.equal(context.sslVerifyToggle.checked, true);
+});
+
+test('Recent browser connection settings remain selected', () => {
+    const context = restore({
+        configUpdatedAt: 200, provider: 'openai', url: 'https://new.example/v1',
+        sslVerify: true,
+    }, {
+        savedAt: 300, provider: 'openai', url: 'https://custom.example/v1',
+        sslVerify: false,
+    });
+    assert.equal(context.ollamaUrlInput.value, 'https://custom.example/v1');
+    assert.equal(context.sslVerifyToggle.checked, false);
 });
