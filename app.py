@@ -928,7 +928,7 @@ def _build_analysis_output_template(span_req: str, analysis_outputs=None) -> str
             "- Expected Gain: <estimated time, turns, or manual-step reduction>\n"
             "- Build Recommendation: <implementation approach, inputs, outputs, and dependencies; one line>\n"
             "- Test Recommendation: <specific success, failure, and edge cases with expected results; one line>\n"
-            "- AI Scaffolding Details: <detailed prompt for an AI coding assistant (like Claude) to create this asset. Include necessary context, inputs, expected outputs, and constraints.>"
+            "- AI Scaffolding Details: <detailed implementation brief for a coding assistant. Include necessary context, inputs, expected outputs, and constraints.>"
         ),
         "Progress Analysis": (
             "- Major Finding: <what has been established so far>\n"
@@ -1463,7 +1463,7 @@ def _build_system_prompt_for_analysis(span_req, sections_text, meaningful_eviden
                 "- Expected Gain: <estimated time, turns, or manual-step reduction>\n"
                 "- Build Recommendation: <concrete implementation approach, inputs, outputs, and dependencies in one line>\n"
                 "- Test Recommendation: <specific success, failure, and edge cases with expected outputs in one line>\n"
-                "- AI Scaffolding Details: <detailed prompt for an AI coding assistant (like Claude) to create this asset. Include necessary context, inputs, expected outputs, and constraints.>\n\n"
+                "- AI Scaffolding Details: <detailed implementation brief for a coding assistant. Include necessary context, inputs, expected outputs, and constraints.>\n\n"
                 "For MCP tools, make the test recommendation executable in the generated tool test runner: a smoke check, a known-input/expected-output check, and an invalid-input check. Distinguish evidence from assumptions; do not invent observed behavior.\n\n"
                 if "tooling_assets" in normalized_outputs else ""
             )
