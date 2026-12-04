@@ -144,7 +144,7 @@
                     </label>
                     <div class="artifact-tracking-detail">${renderTracking(job)}</div>
                     ${!supported && !job?.output
-                        ? '<span class="recommendation-hint">The fixed local evidence reader cannot implement this recommendation. Create a custom local evidence reader or choose another artifact type.</span>' : ''}
+                        ? '<span class="recommendation-hint">Pi cannot build this scan or discovery recommendation. It can create a separate local evidence reader for saved files.</span>' : ''}
                     <div class="recommendation-detail-row">
                         <strong>Problem:</strong> ${escapeHtml(asset.meta.problem)}
                     </div>
@@ -161,6 +161,9 @@
                     ${renderTrackingAction(job)}
                     ${eligible ? `<button type="button" class="btn btn-secondary recommendation-review-btn"
                         aria-label="Review ${escapeHtml(asset.name)}">${job ? 'Review retry' : 'Review'}</button>` : ''}
+                    ${kind === 'mcp_tool' && !supported && !job?.output
+                        ? `<button type="button" class="btn btn-secondary recommendation-create-evidence-reader"
+                            data-asset-name="${escapeHtml(asset.name)}">Create evidence reader</button>` : ''}
                 </div>
             </div>
         `;
@@ -430,6 +433,17 @@
             button.addEventListener('click', () => {
                 const job = tracked.find(entry => entry.job_id === button.dataset.jobId);
                 if (job) window.openArtifactGenerationProgress(job.job_id, runId, job.asset_name, job.kind, job.model);
+            });
+        }
+        for (const button of card.querySelectorAll('.recommendation-create-evidence-reader')) {
+            button.addEventListener('click', () => {
+                const source = card.querySelector('.recommendation-source-select');
+                const analysisJobId = source?.value || openCustom.dataset.jobId;
+                window.openAssetConfigModal(`${button.dataset.assetName}_evidence_reader`, runId, {
+                    kind: 'mcp_tool', analysisJobId,
+                    problem: 'Review saved local evidence related to this recommendation.',
+                    gain: 'Create a separate read-only MCP tool for line counts or JSON keys.',
+                });
             });
         }
 
