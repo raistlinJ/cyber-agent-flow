@@ -10,7 +10,7 @@ from generated_artifacts import validate_file_paths
 
 
 ARTIFACT_TYPES = {
-    "mcp_tool": {"label": "MCP Tool", "checks": "Container tests", "instructions": ""},
+    "mcp_tool": {"label": "MCP Tool (Local Evidence Reader)", "checks": "Container fixture tests", "instructions": ""},
     "playbook": {"label": "Markdown Playbook", "checks": "Document validation",
                  "instructions": "Create only playbook.md: complete operational guidance with prerequisites, steps, and success criteria."},
     "markdown": {"label": "Markdown Document", "checks": "Document validation",

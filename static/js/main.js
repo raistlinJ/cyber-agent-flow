@@ -4967,11 +4967,12 @@ document.addEventListener('DOMContentLoaded', () => {
             : !url || !assetUrl.validity.valid
                 ? 'Enter a valid instance URL.'
                 : !assetModel.value ? 'Fetch models and select a model to continue.' : '';
-        assetGenerateButton.disabled = !_activeAssetConfig || assetGenerationPending || assetFetchButton.disabled || Boolean(missing);
+        assetGenerateButton.disabled = assetGenerationPending;
         const message = assetGenerationPending ? 'Starting generation…' : error || missing;
         assetGenerationStatus.textContent = message;
         assetGenerationStatus.hidden = !message;
         assetGenerationStatus.classList.toggle('is-error', Boolean(error));
+        return missing;
     }
 
     function setAssetModel(model = '', label = '') {
@@ -4989,7 +4990,7 @@ document.addEventListener('DOMContentLoaded', () => {
         attachModalToViewportRoot(progressModal);
         const kind = meta.kind || 'markdown';
         if (!piDocumentKinds.has(kind)) {
-            showAlert('Pi supports document artifacts here. Existing MCP tools can be tested under Artifacts.', 'error');
+            showAlert('This artifact format is unavailable.', 'error');
             return;
         }
         _activeAssetConfig = { assetName, runId, kind, analysisJobId: meta.analysisJobId || null };
@@ -5005,7 +5006,9 @@ document.addEventListener('DOMContentLoaded', () => {
         setAssetModel(modelSelect.value, modelSelect.selectedOptions[0]?.textContent);
 
         const kindLabel = artifactTypes[_activeAssetConfig.kind]?.label || 'Artifact';
-        document.getElementById('asset-kind-hint').textContent = artifactTypes[_activeAssetConfig.kind]?.checks || '';
+        document.getElementById('asset-kind-hint').textContent = _activeAssetConfig.kind === 'mcp_tool'
+            ? 'Fixed read-only tool: counts lines in a supplied file or lists top-level JSON keys. It does not run commands or connect to a network.'
+            : artifactTypes[_activeAssetConfig.kind]?.checks || '';
         const title = assetName ? `Generate ${kindLabel}: ${assetName}` : 'Create custom artifact';
         document.getElementById('asset-modal-title').innerHTML = `<i class="ph ph-magic-wand"></i> ${escapeHtml(title)}`;
         document.getElementById('asset-info-problem').innerHTML = `<strong>Problem:</strong> ${escapeHtml(meta.problem || 'Not specified.')}`;
@@ -5033,8 +5036,11 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('asset-kind-select').addEventListener('change', event => {
         if (!_activeAssetConfig) return;
         _activeAssetConfig.kind = event.target.value;
-        document.getElementById('asset-kind-hint').textContent = artifactTypes[event.target.value].checks;
+        document.getElementById('asset-kind-hint').textContent = event.target.value === 'mcp_tool'
+            ? 'Fixed read-only tool: counts lines in a supplied file or lists top-level JSON keys. It does not run commands or connect to a network.'
+            : artifactTypes[event.target.value].checks;
         document.getElementById('asset-modal-title').textContent = `Generate ${artifactTypes[event.target.value].label}`;
+        updateAssetGenerateState();
     });
     window.showAlert = showAlert; // Expose to global for error handling
 
@@ -5443,8 +5449,7 @@ document.addEventListener('DOMContentLoaded', () => {
     loadPluginsIntoConfig();
 
     assetGenerateButton.addEventListener('click', async () => {
-        updateAssetGenerateState();
-        if (assetGenerateButton.disabled) return;
+        if (assetGenerationPending || updateAssetGenerateState()) return;
         const artifactName = assetNameInput.value.trim();
         const model = assetModel.value;
         const { runId, kind, analysisJobId } = _activeAssetConfig;

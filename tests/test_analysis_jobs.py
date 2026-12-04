@@ -159,13 +159,16 @@ def test_analysis_scaffold_to_generated_artifact(monkeypatch, tmp_path, kind):
     import pi_generation
 
     generated = "# Log Review\n\nRead the supplied logs."
-    monkeypatch.setattr(pi_generation, "_complete", lambda *args: ({"playbook.md": generated}, "Saved"))
-    target = tmp_path / "review.md"
+    bundle = ({"config.json": '{"operation":"text_counts"}' }
+              if kind == "mcp_tool" else {"playbook.md": generated})
+    monkeypatch.setattr(pi_generation, "_complete", lambda *args, **kwargs: (bundle, "Saved"))
+    target = tmp_path / ("review-tool" if kind == "mcp_tool" else "review.md")
     args = (kind, str(target), [{"role": "user", "content": asset["prompt_content"]}],
             "openai", "http://provider.test/v1", None, "test-model", True)
     if kind == "mcp_tool":
-        with pytest.raises(ValueError, match="document artifacts"):
-            app._perform_plugin_generation(*args)
+        app._perform_plugin_generation(*args)
+        assert (target / "manifest.json").is_file()
+        assert (target / "tests/suite.json").is_file()
     else:
         app._perform_plugin_generation(*args)
         assert target.read_text() == generated

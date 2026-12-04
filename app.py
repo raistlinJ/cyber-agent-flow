@@ -19,8 +19,9 @@ from datetime import datetime, timezone
 from timestamp_utils import now_timestamp
 from durable_event_store import DurableEventStore
 from gen_tool_tests import TestRun, TestBusyError, latest_report, tool_path, fingerprint
-from pi_generation import (GenerationCancelled, PI_DOCUMENT_KINDS, generate_artifact, normalize_endpoint,
-                           pi_command, refine_artifact, require_document_kind)
+from pi_generation import (GenerationCancelled, PI_ARTIFACT_KINDS, generate_artifact, normalize_endpoint,
+                           pi_command, refine_artifact, require_document_kind, require_generation_kind,
+                           supports_managed_tool_recommendation)
 from pathlib import Path
 from tool_config import session_tools_path, validate_tools
 from artifact_catalog import ARTIFACT_TYPES, DOCUMENT_KINDS, infer_kind
@@ -1788,7 +1789,7 @@ def _session_network_policy(policy):
 def index():
     return render_template('index.html', static_asset_version=_static_asset_version(),
                            cli_defaults=_web_cli_defaults(), artifact_types=ARTIFACT_TYPES,
-                           pi_document_kinds=sorted(PI_DOCUMENT_KINDS))
+                           pi_document_kinds=sorted(PI_ARTIFACT_KINDS))
 
 
 @app.route('/api/config/cli-defaults')
@@ -2766,9 +2767,15 @@ def _plugin_job_wrapper(job_id, run_id, plugin_kind, safe_name, target_path, ass
             return
         progress("Saving artifact provenance and check results")
         _write_plugin_provenance(plugin_kind, safe_name, run_id, asset_name, messages[-1]['content'])
-        validation = validate_document(PLUGINS_DIR, plugin_kind, safe_name)
-        generation["validation"] = validation
-        detail = f"Generation completed. Validation: {validation['status']}."
+        if plugin_kind == "mcp_tool":
+            progress("Running the local fixture in the Docker test harness")
+            validation = TestRun(PLUGINS_DIR, safe_name, "generation").execute()
+            generation["test_report"] = validation
+            detail = f"Generation completed. Fixture tests: {validation['status']}."
+        else:
+            validation = validate_document(PLUGINS_DIR, plugin_kind, safe_name)
+            generation["validation"] = validation
+            detail = f"Generation completed. Validation: {validation['status']}."
         _update_plugin_job_state(run_id, job_id, status="success", status_detail=detail, generation=generation,
                                  end_time=datetime.now().isoformat(), record_progress=True)
     except (PluginJobCancelled, GenerationCancelled):
@@ -2842,7 +2849,9 @@ def generate_scaffolding():
     # Determine plugin kind + collision-checked target path in plugins/
     try:
         plugin_kind = _infer_plugin_kind(kind_override, prompt_content)
-        require_document_kind(plugin_kind)
+        require_generation_kind(plugin_kind)
+        if plugin_kind == "mcp_tool" and not source_analysis_job and not supports_managed_tool_recommendation(prompt_content):
+            raise ValueError("This recommendation requires a tool outside the local evidence reader. Create a custom local evidence reader instead.")
         pi_command()
         default_host = {
             "ollama_direct": "http://localhost:11434",
@@ -2863,7 +2872,7 @@ def generate_scaffolding():
             "error": f"A plugin named '{safe_name}' already exists at that location. Confirm overwrite or choose a different name.",
         }), 409
 
-    system_prompt = "Write a defensive document in the requested format."
+    system_prompt = "Create a defensive artifact in the requested format."
     user_prompt = prompt_content
 
     job_id = f"plugin_job_{uuid.uuid4().hex}"

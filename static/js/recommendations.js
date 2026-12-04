@@ -123,9 +123,18 @@
         return '';
     }
 
+    function supportsRecommendation(asset, kind = asset.kind || (/playbook/i.test(asset.meta?.type || '') ? 'playbook' : 'mcp_tool')) {
+        if (!piDocumentKinds.has(kind)) return false;
+        if (kind !== 'mcp_tool') return true;
+        const text = String(asset.prompt_content || '').toLowerCase();
+        return /\b(?:log|logs|evidence|file|files|json)\b/.test(text)
+            && !/\b(?:nmap|subnet|discover\w*|scan\w*|enumerat\w*|exploit\w*|shell|execute|probe|port)\b/.test(text);
+    }
+
     function renderAssetRow(asset, kind) {
         const { job } = asset;
-        const eligible = piDocumentKinds.has(kind) && generationTrackingReady && !job?.output && job?.status !== 'running';
+        const supported = supportsRecommendation(asset, kind);
+        const eligible = supported && generationTrackingReady && !job?.output && job?.status !== 'running';
         return `
             <div class="recommendation-details-top" style="border-top: 1px solid var(--panel-border); padding-top: 0.6rem; margin-top: 0.6rem;">
                 <div class="recommendation-details-main">
@@ -134,8 +143,8 @@
                         <strong>${escapeHtml(asset.name)}</strong>
                     </label>
                     <div class="artifact-tracking-detail">${renderTracking(job)}</div>
-                    ${!piDocumentKinds.has(kind) && !job?.output
-                        ? '<span class="recommendation-hint">Document generation only. Existing tools can be tested in Artifacts.</span>' : ''}
+                    ${!supported && !job?.output
+                        ? '<span class="recommendation-hint">The fixed local evidence reader cannot implement this recommendation. Create a custom local evidence reader or choose another artifact type.</span>' : ''}
                     <div class="recommendation-detail-row">
                         <strong>Problem:</strong> ${escapeHtml(asset.meta.problem)}
                     </div>
@@ -192,7 +201,7 @@
         });
         const saved = assetsWithJobs?.filter(asset => asset.job?.output).length || 0;
         const running = assetsWithJobs?.filter(asset => asset.job?.status === 'running').length || 0;
-        const remaining = assetsWithJobs?.filter(asset => piDocumentKinds.has(asset.kind)
+        const remaining = assetsWithJobs?.filter(asset => supportsRecommendation(asset)
             && !asset.job?.output && asset.job?.status !== 'running').length || 0;
         const unavailable = (assets?.length || 0) - saved - running - remaining;
         const assetSections = assets?.length

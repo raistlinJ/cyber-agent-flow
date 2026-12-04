@@ -42,7 +42,7 @@ def validate_document(plugins_dir, kind, name):
         report["artifact_sha256"] = document_fingerprint(path, kind)
         normalized = validate_document_files(kind, files, name)
         if kind == "rag_document" and normalized.get("chunks.jsonl") != files.get("chunks.jsonl"):
-            raise ValueError("RAG chunks are missing or stale. Update the artifact with Claude to rebuild them.")
+            raise ValueError("RAG chunks are missing or stale. Update the artifact with Pi to rebuild them.")
     except (ValueError, OSError) as exc:
         report.update(status="failed", message=str(exc))
     write_report(Path(plugins_dir) / "validation_results" / kind / f"{name}.json", report)

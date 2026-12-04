@@ -173,6 +173,44 @@ def test_generation_dialog_contains_all_artifact_choices(document_app):
     response = app.app.test_client().get("/")
     assert response.status_code == 200
     options = response.data.split(b'id="asset-kind-select"', 1)[1].split(b'</select>', 1)[0]
-    for kind in generation.PI_DOCUMENT_KINDS:
+    for kind in generation.PI_ARTIFACT_KINDS:
         assert f'value="{kind}"'.encode() in options
-    assert b'value="mcp_tool"' not in options and b'value="skill"' not in options
+
+
+@pytest.mark.parametrize("operation", ["text_counts", "json_keys"])
+def test_managed_mcp_tool_generation_and_fixture(document_app, monkeypatch, operation, tmp_path):
+    import subprocess
+    import sys
+    app, queued = document_app
+    model_files = {"config.json": json.dumps({"operation": operation})}
+    monkeypatch.setattr(generation, "_complete", lambda *args, **kwargs: (model_files, "Created reader"))
+    monkeypatch.setattr(app, "PLUGINS_DIR", str(tmp_path / "plugins"))
+    monkeypatch.setattr(app, "_plugin_mcp_tools_dir", lambda: str(tmp_path / "plugins" / "mcp_tools"))
+    response = app.app.test_client().post("/api/scaffolding/generate", json={
+        "run_id": "run_test", "analysis_job_id": "analysis_original", "asset_name": "evidence-review",
+        "kind": "mcp_tool", "model": "own-model",
+    })
+    assert response.status_code == 200, response.get_json()
+    queued.pop(0)()
+    job = app._plugin_jobs[response.get_json()["job_id"]]
+    assert job["status"] == "success", job
+    target = tmp_path / "plugins" / "mcp_tools" / "evidence-review"
+    manifest = json.loads((target / "manifest.json").read_text())
+    case = json.loads((target / "tests/suite.json").read_text())["cases"][0]
+    result = subprocess.run([sys.executable, str(target / manifest["base_args"][0]), str(target / manifest["base_args"][1]),
+                             str(target / case["args"][0].replace("{artifact}", ".").removeprefix("./"))],
+                            cwd=target, text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == case["stdout_json"]
+    assert "evidence-review" in {entry["folder"] for entry in app.app.test_client().get("/api/plugins").get_json()["mcp_tools"]}
+
+
+def test_managed_tool_rejects_model_supplied_code():
+    with pytest.raises(ValueError):
+        generation._managed_tool_files({"config.json": '{"operation":"text_counts"}',
+                                        "tool.py": "print('untrusted')"}, "reader")
+
+
+def test_managed_tool_recommendation_scope():
+    assert generation.supports_managed_tool_recommendation("Summarize local log files as JSON.")
+    assert not generation.supports_managed_tool_recommendation("Discover a local subnet with nmap.")

@@ -4,11 +4,13 @@ Open **Recommendations → Artifact Generation** and choose **Create custom arti
 
 | Type | Generated files | Checks |
 | --- | --- | --- |
+| MCP Tool (Local Evidence Reader) | `manifest.json`, `config.json`, fixed `managed_evidence_tool.py`, fixture suite | Local file contract and Docker fixture tests |
 | Markdown Playbook | `playbook.md` | Nonempty Markdown file |
 | Markdown Document | `document.md` | Nonempty Markdown file |
 | RAG Document | `document.md`, `metadata.json`, `chunks.jsonl` | Title/summary/tags, source-derived chunks |
 | Reusable Template | `TEMPLATE.md`, `README.md` | `{{variable_name}}` placeholders and their documentation |
 | Structured JSON | `data.json`, `README.md` | Nonempty JSON object/array, accompanying documentation |
+| Agent Skill | `SKILL.md`, optional text references | Frontmatter and instruction-only file validation |
 
 ## Library and storage
 
@@ -30,7 +32,7 @@ For playbooks this is stored as `<name>.PROVENANCE.md` beside the document. ZIP 
 place all files, including provenance, inside a `<name>/` folder. Existing artifacts
 are not overwritten without the API's explicit `overwrite: true` flag.
 
-Existing agent skills remain available for preview, export, and format validation. Existing MCP tools remain available in the library with their Docker test runner.
+Generated agent skills are available for preview, export, format validation, and Pi editing. Generated MCP tools use the fixed local evidence reader and the Docker test runner. Their fixture tests establish that the packaged reader works; they do not establish whether a recommendation improves an evaluation outcome.
 
 ## RAG documents
 
