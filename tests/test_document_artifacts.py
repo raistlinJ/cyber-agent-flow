@@ -177,13 +177,20 @@ def test_generation_dialog_contains_all_artifact_choices(document_app):
         assert f'value="{kind}"'.encode() in options
 
 
-@pytest.mark.parametrize("operation", ["text_counts", "json_keys"])
-def test_managed_mcp_tool_generation_and_fixture(document_app, monkeypatch, operation, tmp_path):
-    import subprocess
-    import sys
+def test_generated_mcp_tool_bundle_from_analysis(document_app, monkeypatch, tmp_path):
     app, queued = document_app
-    model_files = {"config.json": json.dumps({"operation": operation})}
-    monkeypatch.setattr(generation, "_complete", lambda *args, **kwargs: (model_files, "Created reader"))
+    model_files = {
+        "manifest.json": json.dumps({"name": "evidence-review", "description": "Summarize supplied local logs", "command": "python3",
+                                     "base_args": ["review.py"], "allow_args": True, "capability": "local_files", "requires_commands": []}),
+        "review.py": "import json, sys\nfrom pathlib import Path\nprint(json.dumps({'lines': len(Path(sys.argv[1]).read_text().splitlines())}))\n",
+        "README.md": "Summarize supplied local logs.",
+        "tests/suite.json": json.dumps({"version": 1, "template": "python-files", "cases": [
+            {"name": "launch", "args": ["--help"], "exit_code": 1, "stderr_contains": ["FileNotFoundError"]},
+            {"name": "known log", "args": ["{artifact}/tests/fixtures/sample.log"], "exit_code": 0, "stdout_json": {"lines": 2}},
+            {"name": "invalid", "args": ["missing.log"], "exit_code": 1, "stderr_contains": ["FileNotFoundError"]}]}),
+        "tests/fixtures/sample.log": "first\nsecond\n",
+    }
+    monkeypatch.setattr(generation, "_complete", lambda *args, **kwargs: (model_files, "Created log summarizer"))
     monkeypatch.setattr(app, "PLUGINS_DIR", str(tmp_path / "plugins"))
     monkeypatch.setattr(app, "_plugin_mcp_tools_dir", lambda: str(tmp_path / "plugins" / "mcp_tools"))
     response = app.app.test_client().post("/api/scaffolding/generate", json={
@@ -196,21 +203,20 @@ def test_managed_mcp_tool_generation_and_fixture(document_app, monkeypatch, oper
     assert job["status"] == "success", job
     target = tmp_path / "plugins" / "mcp_tools" / "evidence-review"
     manifest = json.loads((target / "manifest.json").read_text())
-    case = json.loads((target / "tests/suite.json").read_text())["cases"][0]
-    result = subprocess.run([sys.executable, str(target / manifest["base_args"][0]), str(target / manifest["base_args"][1]),
-                             str(target / case["args"][0].replace("{artifact}", ".").removeprefix("./"))],
-                            cwd=target, text=True, capture_output=True)
-    assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout) == case["stdout_json"]
+    assert manifest["base_args"] == ["review.py"]
+    assert (target / "review.py").read_text() == model_files["review.py"]
+    assert (target / "tests/suite.json").is_file()
     assert "evidence-review" in {entry["folder"] for entry in app.app.test_client().get("/api/plugins").get_json()["mcp_tools"]}
 
 
-def test_managed_tool_rejects_model_supplied_code():
+def test_tool_rejects_incomplete_model_bundle():
     with pytest.raises(ValueError):
-        generation._managed_tool_files({"config.json": '{"operation":"text_counts"}',
-                                        "tool.py": "print('untrusted')"}, "reader")
+        from generated_artifacts import validate_tool_files
+        validate_tool_files({"config.json": '{"operation":"text_counts"}',
+                             "tool.py": "print('untrusted')"}, require_tests=True, expected_name="reader", local_files_only=True)
 
 
-def test_managed_tool_recommendation_scope():
-    assert generation.supports_managed_tool_recommendation("Summarize local log files as JSON.")
-    assert not generation.supports_managed_tool_recommendation("Discover a local subnet with nmap.")
+def test_generation_prompt_supports_multiple_tool_capabilities():
+    assert "local_files" in generation.TOOL_PROMPT
+    assert "host_commands" in generation.TOOL_PROMPT
+    assert "network" in generation.TOOL_PROMPT

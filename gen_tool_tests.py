@@ -185,7 +185,7 @@ class TestRun:
                     target = snapshot / item.relative_to(self.artifact)
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(item, target)
-                    target.chmod(0o644)
+                    target.chmod(0o755 if item.relative_to(self.artifact).parts[:2] == ("tests", "mocks") else 0o644)
                 # The report describes exactly the snapshot executed, even during regeneration.
                 self.report["artifact_sha256"] = fingerprint(snapshot)
                 load_suite(snapshot / "tests/suite.json")

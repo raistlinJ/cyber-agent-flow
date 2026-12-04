@@ -543,6 +543,8 @@ def _read_tools_config(path_text):
     config_path = default_tools_path(PROJECT_DIR) if not path_text or path_text == "kali_tools.json" else _resolve_path(path_text)
     with config_path.open() as stream:
         config = validate_tools(json.load(stream))
+    from tool_review import validate_selected_tools
+    validate_selected_tools(PROJECT_DIR / "plugins", config)
     return config, [tool["name"].strip() for tool in config["tools"]] or None
 
 

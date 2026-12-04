@@ -12,13 +12,22 @@ endpoints. It uses Anthropic Messages when you select Anthropic API.
 For Ollama, Pi uses its OpenAI-compatible API for generation.
 
 Pi returns document and instruction-only skill files as data. For MCP tools,
-Pi returns only a configuration selecting either text counts or top-level JSON
-keys. CAF packages its own fixed local evidence reader and fixture tests. The
-reader takes a path supplied at invocation, reads at most 1 MB, and does not
-run commands or connect to a network. These tools do not implement scan or
-exploit recommendations. The artifact dialog states this limit before creation.
+Pi returns a Python implementation, manifest, README, and fixture suite for
+the selected recommendation. The manifest declares whether the tool processes
+local files, invokes host commands, or accesses the network, plus any required
+binaries. CAF validates the bundle, then runs its fixtures in Docker. Docker
+has no external network; HTTP tools use a loopback server and command tools
+use bundled mocks. The reviewer compares the code, source brief, and passing
+result before approving the exact file fingerprint for future CAF sessions.
+Editing a file revokes approval. A passing fixture does not establish that a
+tool fulfills its recommendation without that review.
+
+Network tools must receive explicit targets in their invocation arguments so
+CAF can apply the session network policy. Commands listed as runtime
+requirements must be available on the CAF host before approval.
 
 CAF validates the files, publishes them, and records the source and progress.
 Open **Configuration → Artifacts** to preview or download documents and skills,
 validate them, or use **Continue with Pi**. Generated MCP tools appear in the
-MCP tool library with their Docker fixture test result.
+MCP tool library with their output location, Docker fixture test result, and
+review state. Tools with missing, failed, or outdated checks cannot be enabled.

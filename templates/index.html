@@ -2016,7 +2016,7 @@
                                 </select>
                                 <i class="ph ph-caret-down icon-right"></i>
                             </div>
-                            <span class="input-hint">Pi writes document and skill content. For MCP tools, it configures a fixed local evidence reader. CAF validates output before saving.</span>
+                            <span class="input-hint">Pi writes runnable MCP tools from analysis briefs. CAF validates files and Docker fixtures; a reviewer checks the behavior against the brief before enabling it.</span>
                         </div>
                         <div class="input-group">
                             <label for="asset-url-input">Instance URL</label>
@@ -2071,6 +2071,7 @@
         <form method="dialog"><button class="btn btn-secondary" style="float:right;">Close</button></form>
         <h3 id="plugin-test-results-title">Test Results</h3>
         <pre id="plugin-test-results-content"></pre>
+        <button type="button" id="plugin-tool-approve" class="btn btn-primary" hidden>Approve: files match recommendation</button>
     </dialog>
     <dialog id="plugin-repair-dialog" class="plugin-test-dialog plugin-repair-dialog">
         <form method="dialog"><button class="btn btn-secondary" style="float:right;">Close</button></form>

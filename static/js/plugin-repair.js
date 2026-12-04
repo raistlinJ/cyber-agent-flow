@@ -87,7 +87,9 @@ document.addEventListener('DOMContentLoaded', () => {
         folder = name;
         kind = artifactKind;
         el('test').textContent = checkLabel();
-        el('description').textContent = 'Continue from the document and its latest validation results.';
+        el('description').textContent = kind === 'mcp_tool'
+            ? 'Continue from the tool files and latest Docker test results. Recheck and review changed files before enabling.'
+            : 'Continue from the document and its latest validation results.';
         context = null;
         pending = false;
         historyText = '';

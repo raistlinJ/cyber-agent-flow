@@ -1,5 +1,6 @@
 """Trusted container harness. Never run this directly against untrusted host tools."""
 import http.server
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -62,9 +63,15 @@ def main():
             timed_out = False
             exit_code = None
             with tempfile.TemporaryDirectory() as work, tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+                mock_bin = ARTIFACT / "tests" / "mocks"
+                for name in manifest.get("requires_commands", []):
+                    mock = mock_bin / name
+                    if not mock.is_file() or not os.access(mock, os.X_OK):
+                        failures.append(f"Missing command mock: {name}")
                 try:
                     process = subprocess.Popen(command, cwd=work, stdout=stdout, stderr=stderr, start_new_session=True,
-                                               env={"PATH": os.environ["PATH"], "HOME": work, "TMPDIR": work, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1"})
+                                               env={"PATH": str(mock_bin) + os.pathsep + os.environ["PATH"], "HOME": work, "TMPDIR": work,
+                                                    "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1"})
                     try:
                         exit_code = process.wait(timeout=case.get("timeout_seconds", 10))
                     except subprocess.TimeoutExpired:
@@ -83,6 +90,19 @@ def main():
                 stderr.seek(0)
                 out = stdout.read(OUTPUT_LIMIT + 1).decode("utf-8", errors="replace")
                 err = stderr.read(OUTPUT_LIMIT + 1).decode("utf-8", errors="replace")
+                for expected in case.get("output_files", []):
+                    output_path = Path(work) / expected["path"]
+                    if not output_path.is_file() or output_path.is_symlink():
+                        failures.append(f"Missing output file: {expected['path']}")
+                        continue
+                    if output_path.stat().st_size > 20_000_000:
+                        failures.append(f"Output file too large: {expected['path']}")
+                        continue
+                    data = output_path.read_bytes()
+                    if "size_bytes" in expected and len(data) != expected["size_bytes"]:
+                        failures.append(f"Output size did not match: {expected['path']}")
+                    if "sha256" in expected and hashlib.sha256(data).hexdigest() != expected["sha256"]:
+                        failures.append(f"Output SHA-256 did not match: {expected['path']}")
             if exit_code != case["exit_code"]:
                 failures.append(f"Expected exit {case['exit_code']}; got {exit_code}")
             for key, value in (("stdout_contains", out), ("stderr_contains", err)):

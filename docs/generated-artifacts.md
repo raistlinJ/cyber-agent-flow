@@ -4,7 +4,7 @@ Open **Recommendations → Artifact Generation** and choose **Create custom arti
 
 | Type | Generated files | Checks |
 | --- | --- | --- |
-| MCP Tool (Local Evidence Reader) | `manifest.json`, `config.json`, fixed `managed_evidence_tool.py`, fixture suite | Local file contract and Docker fixture tests |
+| MCP Tool | `manifest.json`, Python implementation, `README.md`, fixture suite | File validation, Docker fixture tests, reviewer approval |
 | Markdown Playbook | `playbook.md` | Nonempty Markdown file |
 | Markdown Document | `document.md` | Nonempty Markdown file |
 | RAG Document | `document.md`, `metadata.json`, `chunks.jsonl` | Title/summary/tags, source-derived chunks |
@@ -32,7 +32,7 @@ For playbooks this is stored as `<name>.PROVENANCE.md` beside the document. ZIP 
 place all files, including provenance, inside a `<name>/` folder. Existing artifacts
 are not overwritten without the API's explicit `overwrite: true` flag.
 
-Generated agent skills are available for preview, export, format validation, and Pi editing. Generated MCP tools use the fixed local evidence reader and the Docker test runner. Their fixture tests establish that the packaged reader works; they do not establish whether a recommendation improves an evaluation outcome.
+Generated agent skills are available for preview, export, format validation, and Pi editing. Generated MCP tools can process local files, run declared host commands, or make policy-scoped network requests. Review the source brief, files, and result in **Configuration → Artifacts → Generated MCP Tools**, then approve the passing fingerprint to enable the tool for later authorized CAF sessions. Their fixture tests establish behavior on the checked fixtures; they do not establish an evaluation improvement. A recommendation remains pending until its generated implementation is reviewed as a match. The existing `nmap_timeout_aware_batch` and `local_subnet_discovery` recommendations have no approved artifacts yet.
 
 ## RAG documents
 

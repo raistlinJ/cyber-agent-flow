@@ -2964,7 +2964,7 @@ document.addEventListener('DOMContentLoaded', () => {
             document.querySelectorAll('.plugin-mcp-tool-checkbox:checked').forEach(cb => {
                 const folder = cb.dataset.pluginFolder;
                 const entry = (_pluginsCache.mcp_tools || []).find(p => p.folder === folder);
-                if (entry && entry.manifest && entry.manifest.name) {
+                if (entry && entry.review?.status === 'approved' && entry.manifest && entry.manifest.name) {
                     toolsConfig.tools.push(entry.manifest);
                 }
             });
@@ -4989,7 +4989,7 @@ document.addEventListener('DOMContentLoaded', () => {
         attachModalToViewportRoot(assetConfigModal);
         attachModalToViewportRoot(progressModal);
         const kind = meta.kind || 'markdown';
-        if (!piDocumentKinds.has(kind)) {
+        if (!Object.hasOwn(artifactTypes, kind)) {
             showAlert('This artifact format is unavailable.', 'error');
             return;
         }
@@ -5007,7 +5007,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const kindLabel = artifactTypes[_activeAssetConfig.kind]?.label || 'Artifact';
         document.getElementById('asset-kind-hint').textContent = _activeAssetConfig.kind === 'mcp_tool'
-            ? 'Fixed read-only tool: counts lines in a supplied file or lists top-level JSON keys. It does not run commands or connect to a network.'
+            ? 'Pi writes a runnable tool for the selected recommendation. CAF validates files, tests fixtures in Docker, and requires review against the brief before enabling.'
             : artifactTypes[_activeAssetConfig.kind]?.checks || '';
         const title = assetName ? `Generate ${kindLabel}: ${assetName}` : 'Create custom artifact';
         document.getElementById('asset-modal-title').innerHTML = `<i class="ph ph-magic-wand"></i> ${escapeHtml(title)}`;
@@ -5037,7 +5037,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!_activeAssetConfig) return;
         _activeAssetConfig.kind = event.target.value;
         document.getElementById('asset-kind-hint').textContent = event.target.value === 'mcp_tool'
-            ? 'Fixed read-only tool: counts lines in a supplied file or lists top-level JSON keys. It does not run commands or connect to a network.'
+            ? 'Pi writes a runnable tool for the selected recommendation. CAF validates files, tests fixtures in Docker, and requires review against the brief before enabling.'
             : artifactTypes[event.target.value].checks;
         document.getElementById('asset-modal-title').textContent = `Generate ${artifactTypes[event.target.value].label}`;
         updateAssetGenerateState();
@@ -5289,6 +5289,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const description = manifest.description || 'No description provided.';
             const report = entry.test_report || { status: 'not_tested' };
             const state = report.outdated ? 'outdated' : report.status;
+            const approved = entry.review?.status === 'approved';
             const labels = { not_tested: 'Not tested', canceled: 'Canceled', running: 'Testing…', passed: 'Passed', failed: 'Failed', blocked: 'Unavailable', error: 'Test error', outdated: 'Outdated' };
             const wrapper = document.createElement('div');
             wrapper.className = 'plugin-tool-item';
@@ -5297,19 +5298,53 @@ document.addEventListener('DOMContentLoaded', () => {
             wrapper.tabIndex = -1;
             wrapper.innerHTML = `
                 <label class="checkbox-container">
-                    <input type="checkbox" class="plugin-mcp-tool-checkbox" data-plugin-folder="${escapeHtml(entry.folder || '')}">
+                    <input type="checkbox" class="plugin-mcp-tool-checkbox" data-plugin-folder="${escapeHtml(entry.folder || '')}" ${approved ? '' : 'disabled'}>
                     <span><strong>${escapeHtml(name)}</strong>
                         <p class="input-hint" style="margin-top:0.3rem;">${escapeHtml(description)}</p>
+                        <p class="input-hint">Output: ${escapeHtml(entry.path || '')} · Capability: ${escapeHtml(manifest.capability || 'legacy')} · Requires: ${escapeHtml((manifest.requires_commands || []).join(', ') || 'Python only')} · Review: ${approved ? 'Approved' : escapeHtml(entry.review?.status || 'Pending')}</p>
+                        ${entry.review?.missing_commands?.length ? `<p class="input-hint">Missing on this host: ${escapeHtml(entry.review.missing_commands.join(', '))}</p>` : ''}
                     </span>
                 </label>
                 <div class="plugin-test-actions">
                     <span class="plugin-test-status" data-status="${escapeHtml(state)}">${escapeHtml(labels[state] || state)}</span>
                     <button type="button" class="btn btn-secondary btn-compact plugin-run-tests" ${report.status === 'running' ? 'disabled' : ''}>Run Tests</button>
                     <button type="button" class="btn btn-secondary btn-compact plugin-view-tests" ${report.test_id ? '' : 'disabled'}>View Results</button>
+                    <button type="button" class="btn btn-secondary btn-compact plugin-review-files">Review Files</button>
+                    <button type="button" class="btn btn-secondary btn-compact plugin-continue">Continue with Pi</button>
                 </div>
                 ${report.message ? `<p class="input-hint">${escapeHtml(report.message)}</p>` : ''}
             `;
-            wrapper.querySelector('input').checked = checked.has(entry.folder);
+            wrapper.querySelector('input').checked = approved && checked.has(entry.folder);
+            wrapper.querySelector('.plugin-continue').addEventListener('click', () => window.openPluginRepair(entry.folder, 'mcp_tool'));
+            wrapper.querySelector('.plugin-review-files').addEventListener('click', async () => {
+                try {
+                    const response = await fetch(`/api/plugins/mcp-tools/${encodeURIComponent(entry.folder)}/files`);
+                    const result = await response.json();
+                    if (!response.ok) throw new Error(result.error || 'Unable to load tool files.');
+                    const lines = Object.entries(result.files).map(([path, body]) => `### ${path}\n${body}`).join('\n\n');
+                    document.getElementById('plugin-test-results-title').textContent = `Review Tool: ${name}`;
+                    document.getElementById('plugin-test-results-content').textContent = `Output: ${entry.path}\nTest: ${result.test_report.status}\nMissing commands: ${(result.review.missing_commands || []).join(', ') || 'none'}\nFingerprint: ${result.artifact_sha256}\n\n${lines}`;
+                    const approveButton = document.getElementById('plugin-tool-approve');
+                    approveButton.hidden = result.test_report.status !== 'passed' || result.test_report.outdated
+                        || result.review.status === 'approved' || result.review.missing_commands?.length;
+                    approveButton.onclick = async () => {
+                        approveButton.disabled = true;
+                        try {
+                            const approval = await fetch(`/api/plugins/mcp-tools/${encodeURIComponent(entry.folder)}/review`, {
+                                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ artifact_sha256: result.artifact_sha256,
+                                    reviewed_files: true, matches_recommendation: true }),
+                            });
+                            const approvedResult = await approval.json();
+                            if (!approval.ok) throw new Error(approvedResult.error || 'Approval failed.');
+                            approveButton.hidden = true;
+                            await loadPluginsIntoConfig();
+                        } catch (error) { showAlert(error.message, 'error'); }
+                        finally { approveButton.disabled = false; }
+                    };
+                    document.getElementById('plugin-test-results-dialog').showModal();
+                } catch (error) { showAlert(error.message, 'error'); }
+            });
             wrapper.querySelector('.plugin-run-tests').addEventListener('click', async event => {
                 event.currentTarget.disabled = true;
                 try {
@@ -5328,6 +5363,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     const result = await response.json();
                     if (!response.ok) throw new Error(result.error || 'Unable to load results.');
                     document.getElementById('plugin-test-results-title').textContent = `Test Results: ${name}`;
+                    document.getElementById('plugin-tool-approve').hidden = true;
                     const lines = [
                         `Status: ${result.status}${result.outdated ? ' (outdated — artifact changed)' : ''}`,
                         `Environment: ${result.template || 'Not selected'}`,

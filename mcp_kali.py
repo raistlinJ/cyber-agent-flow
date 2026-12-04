@@ -133,6 +133,8 @@ def _get_tools_config() -> dict:
             return _tools_config_cache
         with open(path) as f:
             config = json.load(f)
+            from tool_review import validate_selected_tools
+            validate_selected_tools(Path(__file__).resolve().parent / "plugins", config)
             _tools_config_cache = config
             _tools_config_mtime = mtime
             return config
@@ -2405,6 +2407,14 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
     tool_config = next((t for t in config.get("tools", []) if t["name"] == name), None)
     if not tool_config:
         return [TextContent(type="text", text=f"Error: Tool {name} not found in config")]
+
+    if tool_config.get("capability") == "network":
+        supplied = str((arguments or {}).get("args") or "").strip()
+        visible = [target for target in _extract_targets_from_args({"args": supplied})
+                   if target.get("kind") != "hostname" or not str(target.get("value", "")).endswith(
+                       (".json", ".yaml", ".yml", ".txt", ".csv", ".xml", ".log", ".pcap"))]
+        if supplied not in {"--help", "-h", "--version"} and not visible:
+            return [TextContent(type="text", text="Network tool requires explicit targets in its invocation arguments.")]
 
     policy_allowed, policy_message = _evaluate_network_policy(_NETWORK_POLICY, arguments, name)
     if not policy_allowed:

@@ -1,5 +1,6 @@
 """Numeric URL hosts must obey the same allow/deny scope as bare IPs."""
 import importlib
+import asyncio
 
 import pytest
 
@@ -90,3 +91,16 @@ for host, port in [("inside.example", 443), ("outside.example", 443)]:
 '''
     policy = {'allow': ['inside.example'], 'disallow': []}
     assert module._evaluate_network_policy(policy, {'args': code}, 'python3')[0] is False
+
+
+def test_generated_network_tool_needs_visible_authorized_target(monkeypatch):
+    import mcp_kali
+    monkeypatch.setattr(mcp_kali, '_get_tools_config', lambda: {'tools': [{
+        'name': 'batch_pages', 'command': 'python3', 'base_args': ['batch.py'],
+        'allow_args': True, 'capability': 'network', 'requires_commands': [],
+    }]})
+    monkeypatch.setattr(mcp_kali, '_NETWORK_POLICY', {'allow': ['10.78.0.0/24'], 'disallow': []})
+    hidden = asyncio.run(mcp_kali.call_tool('batch_pages', {'args': 'targets.json'}))
+    assert 'requires explicit targets' in hidden[0].text
+    blocked = asyncio.run(mcp_kali.call_tool('batch_pages', {'args': 'http://10.79.0.10/'}))
+    assert 'Policy blocked' in blocked[0].text

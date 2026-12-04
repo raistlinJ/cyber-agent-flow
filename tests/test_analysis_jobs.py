@@ -159,8 +159,17 @@ def test_analysis_scaffold_to_generated_artifact(monkeypatch, tmp_path, kind):
     import pi_generation
 
     generated = "# Log Review\n\nRead the supplied logs."
-    bundle = ({"config.json": '{"operation":"text_counts"}' }
-              if kind == "mcp_tool" else {"playbook.md": generated})
+    bundle = ({
+        "manifest.json": json.dumps({"name": "review-tool", "description": "Summarize supplied log files", "command": "python3", "base_args": ["review.py"], "allow_args": True,
+                                     "capability": "local_files", "requires_commands": []}),
+        "review.py": "import json, sys\nfrom pathlib import Path\nprint(json.dumps({'lines': len(Path(sys.argv[1]).read_text().splitlines())}))\n",
+        "README.md": "Summarize a supplied local log file.",
+        "tests/suite.json": json.dumps({"version": 1, "template": "python-files", "cases": [
+            {"name": "launch", "args": ["--help"], "exit_code": 1, "stderr_contains": ["FileNotFoundError"]},
+            {"name": "known log", "args": ["{artifact}/tests/fixtures/sample.log"], "exit_code": 0, "stdout_json": {"lines": 2}},
+            {"name": "missing log", "args": ["missing.log"], "exit_code": 1, "stderr_contains": ["FileNotFoundError"]}]}),
+        "tests/fixtures/sample.log": "one\ntwo\n",
+    } if kind == "mcp_tool" else {"playbook.md": generated})
     monkeypatch.setattr(pi_generation, "_complete", lambda *args, **kwargs: (bundle, "Saved"))
     target = tmp_path / ("review-tool" if kind == "mcp_tool" else "review.md")
     args = (kind, str(target), [{"role": "user", "content": asset["prompt_content"]}],
@@ -191,6 +200,20 @@ def test_legacy_tooling_recommendations_still_create_scaffolding(monkeypatch, tm
     asset, = response.get_json()["assets"]
     assert asset["name"] == "Legacy_Tool"
     assert "Automate the repeated steps." in asset["prompt_content"]
+
+
+def test_analysis_scaffold_preserves_execution_capability(monkeypatch, tmp_path):
+    import app
+    monkeypatch.setattr(app, "RUNS_DIR", str(tmp_path))
+    app._create_scaffolding_from_analysis("run_capability", (
+        "- Type: new MCP tool\n- Name: batch_page_capture\n- Execution Capability: network\n"
+        "- Problem: Inspecting pages one by one\n- Expected Gain: One batch call\n"
+        "- Build Recommendation: Capture screenshots for explicit URLs.\n"
+        "- Test Recommendation: Verify two pages and an invalid URL.\n"
+        "- AI Scaffolding Details: Use Cutycapt for each authorized URL.\n"
+    ))
+    asset, = app.app.test_client().get("/api/sessions/run_capability/scaffolding").get_json()["assets"]
+    assert "**Execution Capability**: network" in asset["prompt_content"]
 
 
 @pytest.fixture(autouse=True)

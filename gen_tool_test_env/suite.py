@@ -1,5 +1,7 @@
 """Declarative test contracts shared by generation and the container runner."""
 import json
+from pathlib import PurePosixPath
+import re
 
 TEMPLATES = {"python-files", "python-http"}
 
@@ -32,6 +34,24 @@ def validate_suite(suite):
                     raise ValueError(f"{key} must contain nonempty strings.")
                 assertions += 1
         if "stdout_json" in case:
+            assertions += 1
+        if "output_files" in case:
+            outputs = case["output_files"]
+            if not isinstance(outputs, list) or not outputs or len(outputs) > 12:
+                raise ValueError("output_files must contain 1–12 file assertions.")
+            for output in outputs:
+                if not isinstance(output, dict) or not isinstance(output.get("path"), str):
+                    raise ValueError("Each output file needs a relative path.")
+                path = PurePosixPath(output["path"])
+                if (path.is_absolute() or "\\" in output["path"] or ":" in output["path"]
+                        or any(part in {"", ".", ".."} for part in output["path"].split("/"))):
+                    raise ValueError("Output file path must stay in the case workspace.")
+                if "sha256" not in output and "size_bytes" not in output:
+                    raise ValueError("Output file assertion needs sha256 or size_bytes.")
+                if "sha256" in output and not re.fullmatch(r"[0-9a-f]{64}", str(output["sha256"])):
+                    raise ValueError("Output file sha256 must be a lowercase SHA-256 digest.")
+                if "size_bytes" in output and (type(output["size_bytes"]) is not int or output["size_bytes"] < 0):
+                    raise ValueError("Output file size_bytes must be nonnegative.")
             assertions += 1
         if not assertions:
             raise ValueError("Each test needs an output assertion, not only an exit code.")

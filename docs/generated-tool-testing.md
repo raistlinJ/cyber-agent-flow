@@ -5,6 +5,18 @@ built-in tools. Other generated artifacts use format validation instead.
 
 The runner reads `tests/suite.json` and any bundled files under `tests/fixtures/`. Each run saves a report. Existing MCP tools can be tested from the WebUI or CLI.
 
+Pi-generated tools must include a bundled Python entrypoint, README, declared
+runtime capability and binary requirements, and at least three fixture cases
+covering launch, a known result, and invalid input. Network tools can use a
+loopback HTTP server. Host-command tools must provide `tests/mocks/<command>`
+for each required binary. Tests can assert generated files by relative path,
+size, or SHA-256 digest. Docker remains disconnected from external networks.
+After a passing run, open **Review Files** in the WebUI and approve the current
+fingerprint only if the behavior matches the saved recommendation. CAF requires
+declared binaries to be installed on its host and network tool calls to include
+explicit targets for policy evaluation. The session start API enforces approval;
+changed files or stale tests require another review.
+
 ## Setup and CLI
 
 Docker must be running on the same machine as the app, with permission to bind-mount

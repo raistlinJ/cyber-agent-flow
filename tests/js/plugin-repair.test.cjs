@@ -53,7 +53,7 @@ const settled = () => new Promise(resolve => setImmediate(resolve));
 
 test('Test is enabled after completion and disabled during prompts and tests', async () => {
     const { api, window, el } = harness();
-    await window.openPluginRepair('hello');
+    await window.openPluginRepair('hello', 'mcp_tool');
     assert.equal(el('test').disabled, true);
     assert.equal(el('send').disabled, false);
     assert.match(el('original').textContent, /Original requirements/);

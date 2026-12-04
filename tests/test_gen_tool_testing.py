@@ -63,6 +63,8 @@ def test_rejects_symlinked_artifacts(plugin, tmp_path):
     {"cases": []},
     {"cases": [{"name": "empty", "args": [], "exit_code": 0}]},
     {"cases": [{"name": "hang", "args": [], "exit_code": 0, "stdout_contains": ["ok"], "timeout_seconds": 999}]},
+    {"cases": [{"name": "escape", "args": [], "exit_code": 0,
+                "output_files": [{"path": "../outside", "size_bytes": 1}]}]},
 ])
 def test_rejects_invalid_test_contract(change):
     plan = {"version": 1, "template": "python-files", "cases": [{"name": "check", "args": [], "exit_code": 0, "stdout_contains": ["ok"]}]}

@@ -19,9 +19,9 @@ from datetime import datetime, timezone
 from timestamp_utils import now_timestamp
 from durable_event_store import DurableEventStore
 from gen_tool_tests import TestRun, TestBusyError, latest_report, tool_path, fingerprint
+from tool_review import approve_tool, review_status, validate_selected_tools
 from pi_generation import (GenerationCancelled, PI_ARTIFACT_KINDS, generate_artifact, normalize_endpoint,
-                           pi_command, refine_artifact, require_document_kind, require_generation_kind,
-                           supports_managed_tool_recommendation)
+                           pi_command, refine_artifact, require_document_kind, require_generation_kind)
 from pathlib import Path
 from tool_config import session_tools_path, validate_tools
 from artifact_catalog import ARTIFACT_TYPES, DOCUMENT_KINDS, infer_kind
@@ -1215,6 +1215,8 @@ def _load_plugin_mcp_tools() -> list[dict]:
         def resolve_bundled_file(value):
             if not isinstance(value, str):
                 return value
+            if value == "python3":
+                return value
             candidate = os.path.abspath(os.path.join(entry_dir, value))
             if os.path.commonpath([candidate, os.path.abspath(entry_dir)]) == os.path.abspath(entry_dir) and os.path.isfile(candidate):
                 return candidate
@@ -1224,11 +1226,17 @@ def _load_plugin_mcp_tools() -> list[dict]:
         manifest.pop("args", None)
 
         provenance_path = os.path.join(entry_dir, "PROVENANCE.md")
+        try:
+            review = review_status(PLUGINS_DIR, entry_name)
+        except (OSError, ValueError):
+            review = {"status": "pending"}
         entries.append({
             "folder": entry_name,
             "manifest": manifest,
             "has_provenance": os.path.isfile(provenance_path),
             "test_report": _plugin_test_summary(entry_name),
+            "review": review,
+            "path": os.path.relpath(entry_dir, os.path.dirname(os.path.abspath(__file__))),
         })
     return entries
 
@@ -1459,12 +1467,13 @@ def _build_system_prompt_for_analysis(span_req, sections_text, meaningful_eviden
                 "For each recommended asset, use this exact mini-template:\n"
                 "- Type: <new MCP tool | existing tool enhancement | markdown playbook | markdown document | agent skill | RAG document | reusable template | structured JSON>\n"
                 "- Name: <short descriptive name, e.g. my_tool_name>\n"
+                "- Execution Capability: <local_files | host_commands | network, for MCP tools; omit for documents>\n"
                 "- Problem: <what recurring issue or delay it addresses>\n"
                 "- Expected Gain: <estimated time, turns, or manual-step reduction>\n"
                 "- Build Recommendation: <concrete implementation approach, inputs, outputs, and dependencies in one line>\n"
                 "- Test Recommendation: <specific success, failure, and edge cases with expected outputs in one line>\n"
                 "- AI Scaffolding Details: <detailed implementation brief for a coding assistant. Include necessary context, inputs, expected outputs, and constraints.>\n\n"
-                "For MCP tools, make the test recommendation executable in the generated tool test runner: a smoke check, a known-input/expected-output check, and an invalid-input check. Distinguish evidence from assumptions; do not invent observed behavior.\n\n"
+                "For MCP tools, make the test recommendation executable in the generated tool test runner: a smoke check, a known-input/expected-output check, and an invalid-input check. State whether the tool processes supplied local evidence/configuration files, host commands, or live network actions. For example, a batch HTTP screenshot/info recommendation must keep its URL inputs, per-page outputs, and authorized live requests; a saved-page parser is not equivalent. Record binary prerequisites and expected files. Distinguish evidence from assumptions; do not invent observed behavior.\n\n"
                 if "tooling_assets" in normalized_outputs else ""
             )
             + (
@@ -1950,6 +1959,7 @@ def session_start():
     if tools_config:
         try:
             validate_tools(tools_config)
+            validate_selected_tools(PLUGINS_DIR, tools_config)
         except ValueError as exc:
             return jsonify({'success': False, 'error': str(exc)}), 400
 
@@ -2463,6 +2473,13 @@ def _plugin_test_summary(name):
         return {"status": "error", "message": str(exc)}
 
 
+def _plugin_review_summary(name):
+    try:
+        return review_status(PLUGINS_DIR, name)
+    except (OSError, ValueError) as exc:
+        return {"status": "error", "message": str(exc)}
+
+
 def _start_plugin_tests(name, trigger):
     run = TestRun(PLUGINS_DIR, name, trigger)
     try:
@@ -2487,6 +2504,38 @@ def plugin_tests(name):
     except TestBusyError as exc:
         return jsonify({"error": str(exc)}), 409
     except (ValueError, OSError) as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@app.route('/api/plugins/mcp-tools/<name>/review', methods=['POST'])
+def plugin_review(name):
+    try:
+        data = request.get_json(silent=True) or {}
+        if (not isinstance(data, dict) or not isinstance(data.get("artifact_sha256"), str)
+                or data.get("reviewed_files") is not True or data.get("matches_recommendation") is not True):
+            raise ValueError("Review the files against the recommendation and supply the tested artifact fingerprint.")
+        target = tool_path(PLUGINS_DIR, name)
+        with _plugin_jobs_lock:
+            if os.path.abspath(target) in _plugin_generation_targets:
+                return jsonify({"error": "Wait for generation to finish before approval."}), 409
+            return jsonify(approve_tool(PLUGINS_DIR, name, data["artifact_sha256"]))
+    except (ValueError, OSError) as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@app.route('/api/plugins/mcp-tools/<name>/files', methods=['GET'])
+def plugin_files(name):
+    try:
+        target = tool_path(PLUGINS_DIR, name)
+        from gen_tool_tests import artifact_files
+        files = {file.relative_to(target).as_posix(): file.read_text(encoding="utf-8")
+                 for file in artifact_files(target)}
+        provenance = target / "PROVENANCE.md"
+        if provenance.is_file():
+            files["PROVENANCE.md"] = provenance.read_text(encoding="utf-8")
+        return jsonify({"files": files, "artifact_sha256": fingerprint(target),
+                        "test_report": latest_report(PLUGINS_DIR, name), "review": review_status(PLUGINS_DIR, name)})
+    except (ValueError, OSError, UnicodeError) as exc:
         return jsonify({"error": str(exc)}), 400
 
 
@@ -2713,6 +2762,7 @@ def artifact_generation_summary():
             "asset_name": record["asset_name"], "kind": kind, "name": name,
             "custom": bool(record.get("analysis_job_id")), "status": status,
             "detail": detail, "model": record.get("model"), "output": output,
+            "review": _plugin_review_summary(name) if output and kind == "mcp_tool" else None,
         })
     return jsonify({"jobs": jobs})
 
@@ -2850,8 +2900,6 @@ def generate_scaffolding():
     try:
         plugin_kind = _infer_plugin_kind(kind_override, prompt_content)
         require_generation_kind(plugin_kind)
-        if plugin_kind == "mcp_tool" and not source_analysis_job and not supports_managed_tool_recommendation(prompt_content):
-            raise ValueError("This recommendation requires a tool outside the local evidence reader. Create a custom local evidence reader instead.")
         pi_command()
         default_host = {
             "ollama_direct": "http://localhost:11434",
@@ -4353,7 +4401,7 @@ def _create_scaffolding_from_analysis(run_id, response_text):
     if not response_text:
         return
     pattern = re.compile(
-        r"- Type:[ \t]*(.*?)\n- Name:[ \t]*(.*?)\n- Problem:[ \t]*(.*?)\n- Expected Gain:[ \t]*(.*?)\n"
+        r"- Type:[ \t]*(.*?)\n- Name:[ \t]*(.*?)\n(?:- Execution Capability:[ \t]*(.*?)\n)?- Problem:[ \t]*(.*?)\n- Expected Gain:[ \t]*(.*?)\n"
         r"(?:- Build Recommendation:[ \t]*(.*?)\n)?(?:- Test Recommendation:[ \t]*(.*?)\n)?"
         r"- AI Scaffolding Details:[ \t]*(.*?)(?=\n- Type:|\n## |\Z)",
         re.DOTALL | re.IGNORECASE
@@ -4366,7 +4414,7 @@ def _create_scaffolding_from_analysis(run_id, response_text):
     scaffolding_dir = os.path.join(RUNS_DIR, run_id, "scaffolding")
     os.makedirs(scaffolding_dir, exist_ok=True)
 
-    for type_val, name_val, problem_val, gain_val, build_recommendation, test_recommendation, scaffolding_details in matches:
+    for type_val, name_val, capability_val, problem_val, gain_val, build_recommendation, test_recommendation, scaffolding_details in matches:
         safe_name = re.sub(r'[^a-zA-Z0-9_\-]', '_', name_val.strip())
         if not safe_name:
             continue
@@ -4376,6 +4424,8 @@ def _create_scaffolding_from_analysis(run_id, response_text):
 
         prompt_content = f"# Scaffold Prompt for {name_val.strip()}\n\n"
         prompt_content += f"**Type**: {type_val.strip()}\n"
+        if capability_val.strip() in {"local_files", "host_commands", "network"}:
+            prompt_content += f"**Execution Capability**: {capability_val.strip()}\n"
         prompt_content += f"**Problem addressed**: {problem_val.strip()}\n"
         prompt_content += f"**Expected Gain**: {gain_val.strip()}\n\n"
         if build_recommendation:

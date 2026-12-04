@@ -64,6 +64,7 @@
         const gainMatch = text.match(/\*\*Expected Gain\*\*:\s*(.+)/);
         const buildMatch = text.match(/\*\*Build Recommendation\*\*:\s*(.+)/);
         const testMatch = text.match(/\*\*Test Recommendation\*\*:\s*(.+)/);
+        const capabilityMatch = text.match(/\*\*Execution Capability\*\*:\s*(.+)/);
 
         return {
             type: typeMatch ? typeMatch[1].trim() : 'Unknown',
@@ -71,6 +72,7 @@
             gain: gainMatch ? gainMatch[1].trim() : 'Not specified.',
             build: buildMatch ? buildMatch[1].trim() : '',
             test: testMatch ? testMatch[1].trim() : '',
+            capability: capabilityMatch ? capabilityMatch[1].trim() : '',
         };
     }
 
@@ -88,13 +90,14 @@
     // Rendering
     // ---------------------------------------------------------------
     const generationStatusLabels = {
-        pending: 'To generate', running: 'Generating', saved: 'Generated',
+        pending: 'To generate', running: 'Generating', saved: 'Generated', review_pending: 'Generated · review pending', approved: 'Approved',
         failed: 'Failed', canceled: 'Canceled', interrupted: 'Interrupted', missing: 'Output missing',
     };
 
     function jobStatus(job) {
         if (!job) return 'pending';
-        if (job.output) return 'saved';
+        if (job.output) return job.output.kind === 'mcp_tool'
+            ? (job.review?.status === 'approved' ? 'approved' : 'review_pending') : 'saved';
         return job.status === 'success' ? 'missing' : job.status;
     }
 
@@ -124,11 +127,7 @@
     }
 
     function supportsRecommendation(asset, kind = asset.kind || (/playbook/i.test(asset.meta?.type || '') ? 'playbook' : 'mcp_tool')) {
-        if (!piDocumentKinds.has(kind)) return false;
-        if (kind !== 'mcp_tool') return true;
-        const text = String(asset.prompt_content || '').toLowerCase();
-        return /\b(?:log|logs|evidence|file|files|json)\b/.test(text)
-            && !/\b(?:nmap|subnet|discover\w*|scan\w*|enumerat\w*|exploit\w*|shell|execute|probe|port)\b/.test(text);
+        return kind === 'mcp_tool' || piDocumentKinds.has(kind);
     }
 
     function renderAssetRow(asset, kind) {
@@ -143,27 +142,24 @@
                         <strong>${escapeHtml(asset.name)}</strong>
                     </label>
                     <div class="artifact-tracking-detail">${renderTracking(job)}</div>
-                    ${!supported && !job?.output
-                        ? '<span class="recommendation-hint">Pi cannot build this scan or discovery recommendation. It can create a separate local evidence reader for saved files.</span>' : ''}
+                    ${kind === 'mcp_tool' && !asset.meta.build && !asset.meta.test
+                        ? '<span class="recommendation-hint">Review the saved brief and generated fixtures carefully; this older analysis lacks explicit build and test lines.</span>' : ''}
                     <div class="recommendation-detail-row">
                         <strong>Problem:</strong> ${escapeHtml(asset.meta.problem)}
                     </div>
                     <div class="recommendation-detail-row">
                         <strong>Expected Gain:</strong> ${escapeHtml(asset.meta.gain)}
                     </div>
+                    ${asset.meta.capability ? `<div class="recommendation-detail-row"><strong>Execution Capability:</strong> ${escapeHtml(asset.meta.capability)}</div>` : ''}
                     ${asset.meta.build ? `<div class="recommendation-detail-row"><strong>Build Recommendation:</strong> ${escapeHtml(asset.meta.build)}</div>` : ''}
                     ${asset.meta.test ? `<div class="recommendation-detail-row"><strong>Test Recommendation:</strong> ${escapeHtml(asset.meta.test)}</div>` : ''}
-                    ${kind === 'mcp_tool' && !asset.meta.build && !asset.meta.test
-                        ? '<div class="recommendation-hint">Build and test guidance was not captured for this older analysis. Rerun analysis with Recommended Tooling Assets selected.</div>'
-                        : ''}
+                    ${kind === 'mcp_tool' && asset.meta.build && asset.meta.test
+                        ? '<div class="recommendation-hint">A generated tool remains pending until its files and tests are reviewed against this recommendation.</div>' : ''}
                 </div>
                 <div class="recommendation-action-row">
                     ${renderTrackingAction(job)}
                     ${eligible ? `<button type="button" class="btn btn-secondary recommendation-review-btn"
                         aria-label="Review ${escapeHtml(asset.name)}">${job ? 'Review retry' : 'Review'}</button>` : ''}
-                    ${kind === 'mcp_tool' && !supported && !job?.output
-                        ? `<button type="button" class="btn btn-secondary recommendation-create-evidence-reader"
-                            data-asset-name="${escapeHtml(asset.name)}">Create evidence reader</button>` : ''}
                 </div>
             </div>
         `;
@@ -202,11 +198,12 @@
             seenOutputs.add(key);
             return true;
         });
-        const saved = assetsWithJobs?.filter(asset => asset.job?.output).length || 0;
+        const saved = assetsWithJobs?.filter(asset => supportsRecommendation(asset)
+            && ['approved', 'saved'].includes(jobStatus(asset.job))).length || 0;
+        const generated = assetsWithJobs?.filter(asset => supportsRecommendation(asset) && asset.job?.output).length || 0;
         const running = assetsWithJobs?.filter(asset => asset.job?.status === 'running').length || 0;
         const remaining = assetsWithJobs?.filter(asset => supportsRecommendation(asset)
             && !asset.job?.output && asset.job?.status !== 'running').length || 0;
-        const unavailable = (assets?.length || 0) - saved - running - remaining;
         const assetSections = assets?.length
             ? Object.entries(splitAssetsByKind(assetsWithJobs))
                 .filter(([, group]) => group.length)
@@ -233,7 +230,7 @@
                     ${assets?.length ? `
                         <div class="recommendation-toolbar">
                             <span class="recommendation-summary-count">${generationTrackingReady
-                                ? `${saved} of ${assets.length} generated · ${running} running · ${remaining} remaining${unavailable ? ` · ${unavailable} unavailable` : ''}`
+                                ? `${generated} generated · ${saved} approved · ${running} running · ${assets.length - saved - running} pending`
                                 : 'Artifact status unavailable. Use Refresh to try again.'}</span>
                         </div>
                         <div class="recommendation-toolbar">
@@ -435,18 +432,6 @@
                 if (job) window.openArtifactGenerationProgress(job.job_id, runId, job.asset_name, job.kind, job.model);
             });
         }
-        for (const button of card.querySelectorAll('.recommendation-create-evidence-reader')) {
-            button.addEventListener('click', () => {
-                const source = card.querySelector('.recommendation-source-select');
-                const analysisJobId = source?.value || openCustom.dataset.jobId;
-                window.openAssetConfigModal(`${button.dataset.assetName}_evidence_reader`, runId, {
-                    kind: 'mcp_tool', analysisJobId,
-                    problem: 'Review saved local evidence related to this recommendation.',
-                    gain: 'Create a separate read-only MCP tool for line counts or JSON keys.',
-                });
-            });
-        }
-
         const selectAll = card.querySelector('.recommendation-select-all');
         if (!selectAll) return;
 
