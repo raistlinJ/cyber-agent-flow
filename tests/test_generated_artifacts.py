@@ -329,6 +329,44 @@ def test_generation_worker_persists_attempt_reports(generation_app, monkeypatch,
     assert client.get("/api/sessions/other_run/artifact-generation/job_local").status_code == 404
 
 
+def test_generation_summary_distinguishes_saved_missing_and_interrupted_outputs(monkeypatch, tmp_path):
+    import app
+
+    monkeypatch.setattr(app, "RUNS_DIR", str(tmp_path / "runs"))
+    monkeypatch.setattr(app, "PLUGINS_DIR", str(tmp_path / "plugins"))
+    monkeypatch.setattr(app, "_plugin_jobs", {})
+    saved = tmp_path / "plugins/artifacts/markdown/notes"
+    saved.mkdir(parents=True)
+    (saved / "document.md").write_text("# Notes")
+    for job_id, status, safe_name, extra in (
+        ("saved", "success", "notes", {"analysis_job_id": "analysis1"}),
+        ("older", "success", "notes", {"start_time": "2026-12-03"}),
+        ("missing", "success", "deleted", {}),
+        ("failed", "failed", "summary", {"error": "Timed out."}),
+        ("interrupted", "running", "stopped", {}),
+        ("repair", "failed", "notes", {"mode": "interactive"}),
+    ):
+        app._write_plugin_job_record("run_test", job_id, {
+            "job_id": job_id, "run_id": "run_test", "status": status,
+            "kind": "markdown", "asset_name": safe_name, "safe_name": safe_name,
+            "start_time": "2026-12-04", "generation_messages": [{"content": "private prompt"}],
+            "generation_backend": "claude_cli", **extra,
+        })
+    client = app.app.test_client()
+    response = client.get("/api/plugins/generation-summary")
+    jobs = {job["job_id"]: job for job in response.json["jobs"]}
+    assert jobs["saved"]["custom"]
+    assert jobs["saved"]["output"]["path"] == "plugins/artifacts/markdown/notes"
+    assert jobs["older"]["output"] is None
+    assert jobs["missing"]["output"] is None
+    assert jobs["failed"]["detail"] == "Timed out."
+    assert jobs["interrupted"]["status"] == "interrupted"
+    assert "repair" not in jobs
+    assert "private prompt" not in response.text
+    job = client.get("/api/sessions/run_test/artifact-generation/interrupted")
+    assert job.json["status"] == "interrupted"
+
+
 def test_atomic_job_write_preserves_previous_record_on_failure(monkeypatch, tmp_path):
     import app
 

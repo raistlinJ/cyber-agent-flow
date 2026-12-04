@@ -5078,6 +5078,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const artifactProgressOverlay = document.getElementById('artifact-progress-overlay');
     const artifactProgressTitle = document.getElementById('artifact-progress-title');
     const artifactProgressCurrent = document.getElementById('artifact-progress-current');
+    const artifactProgressOutput = document.getElementById('artifact-progress-output');
     const artifactProgressConnection = document.getElementById('artifact-progress-connection');
     const artifactProgressTimeline = document.getElementById('artifact-progress-timeline');
     const artifactProgressElapsed = document.getElementById('artifact-progress-elapsed');
@@ -5116,6 +5117,8 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('artifact-progress-name').textContent = `${assetName} · ${artifactTypes[kind].label}`;
         document.getElementById('artifact-progress-model').textContent = model;
         artifactProgressCurrent.textContent = 'Waiting for the generation worker…';
+        artifactProgressOutput.textContent = '';
+        artifactProgressOutput.hidden = true;
         artifactProgressConnection.hidden = true;
         artifactProgressTimeline.replaceChildren();
         artifactProgressElapsed.textContent = '0:00';
@@ -5141,6 +5144,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     const response = await fetch(endpoint, { cache: 'no-store', signal: AbortSignal.timeout(8000) });
                     if (!response.ok) throw new Error('Could not load generation progress.');
                     const job = await response.json();
+                    if (activeGeneration !== generation) return;
                     const events = Array.isArray(job.progress) ? job.progress : [];
                     if (events.length) {
                         generation.started = Date.parse(events[0].time);
@@ -5150,7 +5154,10 @@ document.addEventListener('DOMContentLoaded', () => {
                     artifactProgressConnection.hidden = true;
                     artifactProgressCurrent.textContent = job.error || job.status_detail || 'Generation is in progress…';
 
-                    const titles = { success: 'Artifact generated', canceled: 'Generation canceled', failed: 'Generation failed' };
+                    const titles = {
+                        success: 'Generation completed', canceled: 'Generation canceled',
+                        failed: 'Generation failed', interrupted: 'Generation interrupted',
+                    };
                     if (Object.hasOwn(titles, job.status)) {
                         const finished = Date.parse(events.at(-1)?.time);
                         showElapsed(Number.isFinite(finished) ? finished : Date.now());
@@ -5158,10 +5165,16 @@ document.addEventListener('DOMContentLoaded', () => {
                         artifactProgressTitle.textContent = titles[job.status];
                         artifactProgressCancel.hidden = true;
                         artifactProgressClose.hidden = false;
-                        artifactProgressOpen.hidden = job.status !== 'success';
+                        artifactProgressOutput.hidden = !job.output;
+                        artifactProgressOutput.textContent = job.output ? `Saved to ${job.output.path}` : '';
+                        artifactProgressOpen.hidden = !job.output;
+                        artifactProgressOpen.onclick = job.output ? () => {
+                            artifactProgressOverlay.hidden = true;
+                            void openArtifactInLibrary(job.output.kind, job.output.name);
+                        } : null;
                         artifactProgressClose.focus();
                         activeGeneration = null;
-                        if (job.status === 'success') void loadPluginsIntoConfig();
+                        document.dispatchEvent(new Event('artifact-generation-changed'));
                         return;
                     }
                     showElapsed();
@@ -5175,15 +5188,10 @@ document.addEventListener('DOMContentLoaded', () => {
             clearInterval(clock);
         }
     }
+    window.openArtifactGenerationProgress = pollPluginGenerationJob;
 
     artifactProgressClose.addEventListener('click', () => {
         artifactProgressOverlay.hidden = true;
-    });
-
-    artifactProgressOpen.addEventListener('click', () => {
-        artifactProgressOverlay.hidden = true;
-        switchTab('config-pane');
-        document.getElementById('config-plugins-tab-btn').click();
     });
 
     artifactProgressCancel.addEventListener('click', async () => {
@@ -5236,6 +5244,22 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    async function openArtifactInLibrary(kind, name) {
+        switchTab('config-pane');
+        switchConfigSubtab('config-plugins-panel');
+        await loadPluginsIntoConfig();
+        const entry = [...document.querySelectorAll('#config-plugins-panel [data-artifact-name]')]
+            .find(row => row.dataset.artifactKind === kind && row.dataset.artifactName === name);
+        if (entry) {
+            entry.focus({ preventScroll: true });
+            entry.scrollIntoView({ block: 'center' });
+        } else {
+            showAlert('The artifact is no longer in the library.', 'error');
+            document.dispatchEvent(new Event('artifact-generation-changed'));
+        }
+    }
+    window.openArtifactInLibrary = openArtifactInLibrary;
+
     function renderPluginMcpTools() {
         const container = document.getElementById('plugin-mcp-tools-list');
         const emptyState = document.getElementById('plugin-mcp-tools-empty');
@@ -5259,6 +5283,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const labels = { not_tested: 'Not tested', canceled: 'Canceled', running: 'Testing…', passed: 'Passed', failed: 'Failed', blocked: 'Unavailable', error: 'Test error', outdated: 'Outdated' };
             const wrapper = document.createElement('div');
             wrapper.className = 'plugin-tool-item';
+            wrapper.dataset.artifactKind = 'mcp_tool';
+            wrapper.dataset.artifactName = entry.folder;
+            wrapper.tabIndex = -1;
             wrapper.innerHTML = `
                 <label class="checkbox-container">
                     <input type="checkbox" class="plugin-mcp-tool-checkbox" data-plugin-folder="${escapeHtml(entry.folder || '')}">
@@ -5341,6 +5368,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const description = entry.preview || 'Markdown playbook — a shortcut/approach that worked in a prior engagement.';
             const wrapper = document.createElement('label');
             wrapper.className = 'checkbox-container plugin-playbook-item';
+            wrapper.dataset.artifactKind = 'playbook';
+            wrapper.dataset.artifactName = entry.name;
+            wrapper.tabIndex = -1;
             wrapper.innerHTML = `
                 <input type="checkbox" class="plugin-playbook-checkbox" data-plugin-name="${escapeHtml(entry.name || '')}">
                 <span><strong>${escapeHtml(entry.name || 'unnamed_playbook')}</strong>
@@ -5362,6 +5392,9 @@ document.addEventListener('DOMContentLoaded', () => {
         for (const entry of _pluginsCache.artifacts) {
             const row = document.createElement('div');
             row.className = 'plugin-document-item';
+            row.dataset.artifactKind = entry.kind;
+            row.dataset.artifactName = entry.name;
+            row.tabIndex = -1;
             const base = `/api/artifacts/${encodeURIComponent(entry.kind)}/${encodeURIComponent(entry.name)}`;
             const report = entry.validation || {};
             row.innerHTML = `<strong>${escapeHtml(entry.name)}</strong> <span class="input-hint">${escapeHtml(entry.label)}</span>
@@ -5443,6 +5476,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (data.success) {
                 assetConfigModal.style.display = 'none';
                 _activeAssetConfig = null;
+                document.dispatchEvent(new Event('artifact-generation-changed'));
                 void pollPluginGenerationJob(data.job_id, runId, artifactName, kind, model);
             } else {
                 generationError = data.error || 'Could not start generation.';

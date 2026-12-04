@@ -3177,6 +3177,49 @@ option {
     font-size: 0.82rem;
 }
 
+.recommendation-summary-count {
+    font-weight: 600;
+}
+
+.artifact-tracking-detail {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0.4rem 0.6rem;
+}
+
+.artifact-tracking-status {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.artifact-tracking-status[data-state="saved"] {
+    color: var(--status-success);
+}
+
+.artifact-tracking-status[data-state="running"] {
+    color: var(--accent-primary);
+}
+
+.artifact-tracking-status:is([data-state="failed"], [data-state="interrupted"], [data-state="missing"]) {
+    color: var(--status-error);
+}
+
+.artifact-output-path {
+    font-size: 0.8rem;
+    overflow-wrap: anywhere;
+}
+
+.artifact-tracking-row {
+    margin-top: 0.5rem;
+}
+
+#config-plugins-panel [data-artifact-name]:focus {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 3px;
+}
+
 .recommendation-custom-actions {
     padding-top: 0.75rem;
     border-top: 1px solid var(--panel-border);

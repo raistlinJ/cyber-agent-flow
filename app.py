@@ -2643,20 +2643,71 @@ def cancel_plugin_job(job_id):
     return jsonify({"success": True, "job": canceled_record})
 
 
-@app.route('/api/plugins/jobs', methods=['GET'])
-def list_plugin_jobs():
-    """Return all plugin generation jobs, disk-backed — mirrors /api/analysis/jobs."""
+def _plugin_job_records():
     disk_jobs = _load_all_plugin_job_records()
     with _plugin_jobs_lock:
         for job_id, record in _plugin_jobs.items():
             disk_jobs[job_id] = dict(record)
+        live_ids = set(_plugin_jobs)
+    records = sorted(disk_jobs.values(), key=lambda record: record.get("start_time") or "", reverse=True)
+    return records, live_ids
 
-    sorted_jobs = sorted(
-        disk_jobs.values(),
-        key=lambda x: x.get("start_time") or "",
-        reverse=True
-    )
-    return jsonify({"jobs": sorted_jobs})
+
+@app.route('/api/plugins/jobs', methods=['GET'])
+def list_plugin_jobs():
+    """Return all plugin generation jobs, disk-backed — mirrors /api/analysis/jobs."""
+    records, _ = _plugin_job_records()
+    return jsonify({"jobs": records})
+
+
+def _saved_generation_output(kind, name):
+    if kind not in ARTIFACT_TYPES or not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+        return None
+    try:
+        target = Path(_plugin_target_path(kind, name))
+        if kind == "mcp_tool":
+            saved = (target / "manifest.json").is_file()
+        elif kind == "playbook":
+            saved = target.is_file()
+        else:
+            saved = target.is_dir() and any(file.is_file() and file.name != "PROVENANCE.md" for file in target.iterdir())
+        if saved:
+            return {"kind": kind, "name": name, "path": f"plugins/{target.relative_to(PLUGINS_DIR)}"}
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+@app.get('/api/plugins/generation-summary')
+def artifact_generation_summary():
+    """List generation outcomes and currently saved outputs without prompts."""
+    records, live_ids = _plugin_job_records()
+    jobs = []
+    published = set()
+    for record in records:
+        if record.get("mode") == "interactive" or not record.get("asset_name"):
+            continue
+        kind = record.get("kind")
+        name = record.get("safe_name")
+        if kind not in ARTIFACT_TYPES or not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+            continue
+        status = record.get("status")
+        job_id = record.get("job_id")
+        detail = record.get("error") or record.get("status_detail")
+        if status == "running" and job_id not in live_ids:
+            status = "interrupted"
+            detail = "The generation worker stopped before finishing."
+        output = None
+        if status == "success" and (kind, name) not in published:
+            published.add((kind, name))
+            output = _saved_generation_output(kind, name)
+        jobs.append({
+            "job_id": job_id, "run_id": record.get("run_id"),
+            "asset_name": record["asset_name"], "kind": kind, "name": name,
+            "custom": bool(record.get("analysis_job_id")), "status": status,
+            "detail": detail, "model": record.get("model"), "output": output,
+        })
+    return jsonify({"jobs": jobs})
 
 
 @app.get('/api/sessions/<run_id>/artifact-generation/<job_id>')
@@ -2665,6 +2716,7 @@ def artifact_generation_progress(run_id, job_id):
     _validate_filename(job_id)
     with _plugin_jobs_lock:
         record = _plugin_jobs.get(job_id)
+    interrupted = record is None
     if record is None:
         try:
             with open(_plugin_job_json_path(run_id, job_id), encoding="utf-8") as handle:
@@ -2674,7 +2726,12 @@ def artifact_generation_progress(run_id, job_id):
     if record.get("run_id") != run_id or record.get("generation_backend") != "claude_cli":
         abort(404, description="Generation job not found.")
     fields = ("status", "status_detail", "error", "progress", "test_id")
-    return jsonify({field: record.get(field) for field in fields})
+    result = {field: record.get(field) for field in fields}
+    if result["status"] == "running" and interrupted:
+        result.update(status="interrupted", status_detail="The generation worker stopped before finishing.")
+    if result["status"] == "success":
+        result["output"] = _saved_generation_output(record.get("kind"), record.get("safe_name"))
+    return jsonify(result)
 
 
 def _perform_plugin_generation(plugin_kind, target_path, messages, provider, host, api_key, model, ssl_verify, cancel_check=None, progress_callback=None):
