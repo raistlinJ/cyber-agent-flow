@@ -19,6 +19,11 @@ def test_gateway_defaults_are_exposed_and_applied_to_saved_session_policy(tmp_pa
     assert defaults['llmRouteGateway'] == '192.168.80.2'
     assert defaults['llmRouteGatewayAdded'] is True
     assert 'secret' not in json.dumps(defaults)
+    response = app.app.test_client().get('/api/config/cli-defaults')
+    assert response.status_code == 200
+    assert 'no-store' in response.headers['Cache-Control']
+    assert response.json['url'] == config['url']
+    assert 'secret' not in response.get_data(as_text=True)
     saved = {'allow': ['*'], 'disallow': ['10.0.0.10']}
     assert app._session_network_policy(saved) == {
         'allow': ['*'], 'disallow': ['10.0.0.10', '192.168.80.2'],

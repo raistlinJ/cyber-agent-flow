@@ -78,3 +78,32 @@ test('Recent browser connection settings remain selected', () => {
     assert.equal(context.ollamaUrlInput.value, 'https://custom.example/v1');
     assert.equal(context.sslVerifyToggle.checked, false);
 });
+
+test('Fetch reads a desktop route update in an already open tab', async () => {
+    const defaultsElement = { textContent: JSON.stringify({ configUpdatedAt: 100 }) };
+    const providerSelect = { value: 'openai', dataset: {} };
+    const ollamaUrlInput = { value: 'https://old.example/v1' };
+    const sslVerifyToggle = { checked: false };
+    let providerUiUpdates = 0;
+    const context = vm.createContext({
+        fetch: async (path, options) => {
+            assert.equal(path, '/api/config/cli-defaults');
+            assert.equal(options.cache, 'no-store');
+            return { ok: true, json: async () => ({
+                configUpdatedAt: 200, provider: 'openai',
+                url: 'https://new.example/v1', model: 'Ripple', sslVerify: true,
+            }) };
+        },
+        document: { getElementById: () => defaultsElement },
+        providerSelect, ollamaUrlInput, sslVerifyToggle,
+        normalizeProvider: value => value,
+        updateProviderUi: () => { providerUiUpdates += 1; },
+    });
+    vm.runInContext(source.slice(source.indexOf('    async function refreshCliEndpointBeforeFetch('),
+        source.indexOf("    fetchBtn.addEventListener('click'", source.indexOf('    async function refreshCliEndpointBeforeFetch('))), context);
+    assert.equal(await context.refreshCliEndpointBeforeFetch(), 'Ripple');
+    assert.equal(ollamaUrlInput.value, 'https://new.example/v1');
+    assert.equal(sslVerifyToggle.checked, true);
+    assert.equal(providerUiUpdates, 1);
+    assert.equal(await context.refreshCliEndpointBeforeFetch(), null);
+});

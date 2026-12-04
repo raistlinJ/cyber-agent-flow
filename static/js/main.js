@@ -1426,12 +1426,47 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    async function refreshCliEndpointBeforeFetch() {
+        const response = await fetch('/api/config/cli-defaults', { cache: 'no-store' });
+        if (!response.ok) {
+            throw new Error('Could not check the current LLM destination.');
+        }
+        const current = await response.json();
+        const defaultsElement = document.getElementById('cli-config-defaults');
+        const previous = JSON.parse(defaultsElement?.textContent || '{}');
+        if (Number(current.configUpdatedAt || 0) <= Number(previous.configUpdatedAt || 0)) {
+            return null;
+        }
+        if (providerSelect && current.provider) {
+            providerSelect.value = normalizeProvider(current.provider);
+            providerSelect.dataset.previousProvider = providerSelect.value;
+        }
+        if (ollamaUrlInput && current.url) ollamaUrlInput.value = current.url;
+        if (sslVerifyToggle && typeof current.sslVerify === 'boolean') {
+            sslVerifyToggle.checked = current.sslVerify;
+        }
+        if (defaultsElement) defaultsElement.textContent = JSON.stringify(current);
+        updateProviderUi();
+        return current.model || null;
+    }
+
     fetchBtn.addEventListener('click', async () => {
+        let refreshedModel;
+        try {
+            refreshedModel = await refreshCliEndpointBeforeFetch();
+        } catch (error) {
+            showAlert(error.message, 'error');
+            if (ollamaFetchError) {
+                ollamaFetchError.innerText = `❌ ${error.message}`;
+                ollamaFetchError.style.display = 'block';
+            }
+            return;
+        }
         const url = ollamaUrlInput.value.trim();
         const provider = normalizeProvider(providerSelect?.value);
         const apiKey = providerUsesApiKey(provider) ? (apiKeyInput?.value.trim() || '') : '';
         const sslVerify = Boolean(sslVerifyToggle?.checked ?? true);
-        const currentSelectedModel = modelSelect.value;
+        const currentSelectedModel = refreshedModel || modelSelect.value;
         await fetchModelsIntoSelect({
             url,
             provider,

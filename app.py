@@ -1762,6 +1762,14 @@ def index():
                            cli_defaults=_web_cli_defaults(), artifact_types=ARTIFACT_TYPES)
 
 
+@app.route('/api/config/cli-defaults')
+def cli_config_defaults():
+    """Let an open WebUI tab pick up desktop route changes before Fetch."""
+    response = jsonify(_web_cli_defaults())
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
 @app.route('/api/models', methods=['POST'])
 def get_models():
     data = request.json or {}
