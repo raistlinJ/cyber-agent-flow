@@ -1551,6 +1551,20 @@ def _load_tool_timeout_request(run_id: str) -> dict | None:
 # MCPSession — persistent connection with chat loop
 # ---------------------------------------------------------------------------
 
+def _valid_reserved_final_answer(content: str, answer_format: str | None) -> bool:
+    if not content.strip():
+        return False
+    if answer_format != "flags_found":
+        return True
+    try:
+        payload = json.loads(content)
+    except (TypeError, ValueError):
+        return False
+    return (isinstance(payload, dict) and set(payload) == {"flags"} and
+            isinstance(payload["flags"], list) and
+            all(isinstance(flag, str) and flag for flag in payload["flags"]))
+
+
 class MCPSession:
     """
     Long-lived MCP session that holds the server connection open and supports
@@ -1587,6 +1601,8 @@ class MCPSession:
         guidance_text: str | None = None,
         reveal_network_policy: bool = True,
         tools_config_path: str | None = None,
+        final_answer_turns: int = 0,
+        final_answer_format: str | None = None,
     ):
         self.llm_provider = str(llm_provider or "ollama_direct").strip() or "ollama_direct"
         self.ollama_url = _normalize_provider_base_url(self.llm_provider, ollama_url)
@@ -1597,6 +1613,12 @@ class MCPSession:
         self.tools_config_path = os.path.abspath(tools_config_path) if tools_config_path else None
         self.context_window = context_window
         self.max_turns = max_turns
+        if type(final_answer_turns) is not int or not 0 <= final_answer_turns < max_turns:
+            raise ValueError("final_answer_turns must reserve fewer than max_turns")
+        if final_answer_format not in (None, "flags_found"):
+            raise ValueError("Unsupported final_answer_format")
+        self.final_answer_turns = final_answer_turns
+        self.final_answer_format = final_answer_format
         self.tool_timeout = tool_timeout
         self.event_callback = event_callback
         self.run_id = run_id or make_run_id("agent")
@@ -2587,12 +2609,23 @@ class MCPSession:
             if cancel_event and cancel_event.is_set():
                 _emit_chat_cancelled(self.event_callback)
                 return
+            final_mode = bool(self.final_answer_turns and
+                              iteration >= max_iterations - self.final_answer_turns)
 
             # Context management: summarise if needed
             self.messages = await _maybe_summarise(
                 self._client, self.model, self.messages,
                 self.context_window, self.event_callback,
             )
+            if final_mode and iteration == max_iterations - self.final_answer_turns:
+                required = ("Return exactly one JSON object with a flags array of strings, "
+                            "for example {\"flags\":[]}. Include only flags supported by observed lab evidence; "
+                            "an empty array is valid if none were found. Do not include prose or Markdown."
+                            if self.final_answer_format == "flags_found" else
+                            "Give your final answer now using the output format required by the task.")
+                self.messages.append({"role": "user", "content":
+                    "Assessment tool use is complete. No tools are available in the remaining turns. " + required})
+                self._save_messages()
 
             # Emit context usage
             est = _estimate_tokens(self.messages)
@@ -2622,7 +2655,8 @@ class MCPSession:
             try:
                 response = await self._chat_with_transient_retry(
                     messages=turn_messages,
-                    tools=(self._anthropic_tools if provider_name == "claude" else self._ollama_tools) or None,
+                    tools=None if final_mode else
+                          (self._anthropic_tools if provider_name == "claude" else self._ollama_tools) or None,
                     options={"num_ctx": self.context_window},
                     turn_label=f"turn {iteration + 1}",
                 )
@@ -2673,6 +2707,7 @@ class MCPSession:
 
             if (
                 provider_name in {"litellm", "openai", "claude"}
+                and not final_mode
                 and self.tool_names
                 and not turn_tool_results
                 and not tool_calls
@@ -2725,6 +2760,21 @@ class MCPSession:
 
             if content:
                 self._logger.log_response(content)
+
+            if final_mode:
+                if not tool_calls and _valid_reserved_final_answer(content, self.final_answer_format):
+                    _emit(self.event_callback, "chat_done", {"message": "Reserved final answer submitted."})
+                    return
+                if iteration + 1 < max_iterations:
+                    self.messages.append({"role": "user", "content":
+                        "That was not a valid final submission. Do not call tools. "
+                        + ("Return only JSON shaped as {\"flags\":[\"observed flag\"]}; use [] when none are known."
+                           if self.final_answer_format == "flags_found" else
+                           "Return the task's required final answer now.")})
+                    self._save_messages()
+                    continue
+                _emit(self.event_callback, "chat_done", {"message": "Reserved final-answer budget exhausted."})
+                return
 
             if not tool_calls and not content.strip():
                 if turn_tool_results:

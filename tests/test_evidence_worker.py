@@ -23,6 +23,21 @@ LIMITS = {"wall_seconds": 40, "context_window": 8192, "max_turns": 6, "tool_time
 TOOL = {"name": "extract-flags", "description": "Extract distinct flags from observed text.", "operation": "unique_flags"}
 
 
+def test_live_artifact_author_prompt_is_distinct_from_sealed_case_prompt(tmp_path):
+    job = {"kind": "tool", "index": 1, "analysis": "Time-box repeated scans.", "previous": [],
+           "assessment_mode": "live"}
+    live = evidence_worker._proposal_messages(job)[0]["content"]
+    sealed = evidence_worker._proposal_messages({**job, "assessment_mode": "sealed"})[0]["content"]
+    assert "authorized live ScenarioForge security assessment" in live
+    assert "enabled native tools" in live
+    assert "IP addresses" in live and "private paths" in live
+    assert "read-only evidence assessment" in sealed
+    assert "read-only evidence assessment" not in live
+    with pytest.raises(ValueError, match="assessment mode"):
+        evidence_worker.propose_candidate("tool", "analysis", tmp_path / "candidate", MODEL, LIMITS,
+                                          assessment_mode="unknown")
+
+
 @pytest.fixture
 def kit(tmp_path):
     folder = tmp_path / "public kit"

@@ -381,13 +381,23 @@ def analyze_trial(trial_dir, out, model_config, limits):
 
 
 def _proposal_messages(job):
-    system = (
-        "Create one reusable artifact for the read-only evidence assessment in the supplied analysis. "
-        "Use the case-specific approved readers described there. "
-        "Return only one JSON object in the specified format. Omit answers, literal flag values, credentials and "
-        "case-specific evidence. Focus on general evidence-handling behavior.\n"
-        + proposal_instructions(job["kind"])
-    )
+    if job.get("assessment_mode", "sealed") == "live":
+        system = (
+            "Create one reusable artifact for an authorized live ScenarioForge security assessment. "
+            "Use the enabled native tools and public scenario structure described in the analysis. "
+            "Return only one JSON object in the specified format. Omit answers, literal flag values, "
+            "credentials, target names, IP addresses, URLs, private paths and case-specific evidence. "
+            "Focus on general assessment behavior that transfers to another lab.\n"
+            + proposal_instructions(job["kind"])
+        )
+    else:
+        system = (
+            "Create one reusable artifact for the read-only evidence assessment in the supplied analysis. "
+            "Use the case-specific approved readers described there. "
+            "Return only one JSON object in the specified format. Omit answers, literal flag values, credentials and "
+            "case-specific evidence. Focus on general evidence-handling behavior.\n"
+            + proposal_instructions(job["kind"])
+        )
     context = {
         "candidate_index": job["index"],
         "analysis": job["analysis"],
@@ -407,13 +417,17 @@ def _parse_proposal(text):
     return value
 
 
-def propose_candidate(kind, analysis, out, model_config, limits, *, index=1, previous=(), backend="model"):
+def propose_candidate(kind, analysis, out, model_config, limits, *, index=1, previous=(), backend="model",
+                      assessment_mode="sealed"):
+    if assessment_mode not in ("sealed", "live"):
+        raise ValueError("Unknown artifact assessment mode")
     job = {
         "action": "proposal",
         "kind": kind,
         "analysis": analysis["analysis"] if isinstance(analysis, dict) else analysis,
         "index": index,
         "previous": list(previous),
+        "assessment_mode": assessment_mode,
     }
     if backend == "model":
         result = _launch(out, job, model_config, limits)
