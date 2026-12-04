@@ -293,11 +293,19 @@ def test_generation_worker_persists_attempt_reports(generation_app, monkeypatch,
     app = generation_app
     monkeypatch.setattr(app, "PLUGINS_DIR", str(tmp_path / "plugins"))
     monkeypatch.setattr(app, "_write_plugin_provenance", lambda *a: None)
-    monkeypatch.setattr(app, "_perform_plugin_generation", lambda *a, **kw: {
-        "backend": "claude_cli", "attempts": [{"attempt": 1, "test_status": "passed"}],
-        "test_reports": [{"test_id": "test_local", "status": "passed", "tool": "artifact"}],
-    })
-    app._plugin_jobs["job_local"] = {"status": "running"}
+    def generate(*args, progress_callback, **kwargs):
+        progress_callback("Validating staged files")
+        progress_callback("Running a Docker check")
+        return {
+            "backend": "claude_cli", "attempts": [{"attempt": 1, "test_status": "passed"}],
+            "test_reports": [{"test_id": "test_local", "status": "passed", "tool": "artifact"}],
+        }
+
+    monkeypatch.setattr(app, "_perform_plugin_generation", generate)
+    app._plugin_jobs["job_local"] = {
+        "run_id": "run_test", "status": "running", "generation_backend": "claude_cli",
+        "generation_messages": [{"content": "Private generation instructions"}],
+    }
     app._plugin_job_wrapper("job_local", "run_test", "mcp_tool", "hello", str(tmp_path / "hello"),
                             "hello", [{"content": "Build hello"}], "openai", "http://localhost:8080", None, "own-model", True)
     job = app._plugin_jobs["job_local"]
@@ -307,6 +315,18 @@ def test_generation_worker_persists_attempt_reports(generation_app, monkeypatch,
     report = json.loads((tmp_path / "plugins/test_results/hello/test_local.json").read_text())
     assert report["tool"] == "hello"
     assert report["generation_job_id"] == "job_local"
+    app._plugin_jobs.clear()
+    client = app.app.test_client()
+    progress = client.get("/api/sessions/run_test/artifact-generation/job_local")
+    assert progress.status_code == 200
+    events = progress.json["progress"]
+    assert [event["message"] for event in events][1:3] == [
+        "Validating staged files", "Running a Docker check",
+    ]
+    assert progress.json["status"] == "success"
+    assert progress.json["test_id"] == "test_local"
+    assert "Private generation instructions" not in progress.text
+    assert client.get("/api/sessions/other_run/artifact-generation/job_local").status_code == 404
 
 
 def test_atomic_job_write_preserves_previous_record_on_failure(monkeypatch, tmp_path):

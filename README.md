@@ -340,8 +340,13 @@ protecting active tests and retaining artifacts and reports.
 
 ### Documents, skills, and other artifacts
 
-In **Recommendations**, use **Create artifact from this analysis** or review a
-recommended asset and choose its output type. Supported outputs include Markdown
+In **Recommendations → Artifact Generation**, select the suggested assets you want to
+review, or choose **Create custom artifact** to make one from a completed analysis.
+New tooling recommendations show a
+**Build Recommendation** and **Test Recommendation** before you create the asset.
+Older analysis jobs need to be rerun with **Recommended Tooling Assets** selected to
+include those plans. Generated MCP tool test results appear in **Configuration →
+Artifacts → MCP Tools**. Supported outputs include Markdown
 documents, agent skills, RAG document packages, reusable templates, and structured JSON,
 alongside tools and playbooks. Open **Configuration → Artifacts** to preview, download,
 validate, and continue editing them. See [Generated artifacts](docs/generated-artifacts.md)

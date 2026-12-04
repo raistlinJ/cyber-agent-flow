@@ -988,11 +988,18 @@
                             Refresh
                         </button>
                     </div>
-                    <div id="recommendations-empty-state" class="empty-state">
-                        No successful analysis jobs found. Complete an Analysis Job of your Past Sessions to populate this view.
+                    <div class="config-subtabs" id="recommendations-tabs" role="tablist" aria-label="Recommendations">
+                        <button type="button" class="config-subtab-btn active" id="recommendations-analysis-tab"
+                            role="tab" aria-controls="recommendations-analysis-panel" aria-selected="true">Analysis</button>
+                        <button type="button" class="config-subtab-btn" id="recommendations-generation-tab"
+                            role="tab" aria-controls="recommendations-generation-panel" aria-selected="false" tabindex="-1">Artifact Generation</button>
                     </div>
-                    <div id="recommendations-list" class="sessions-list" style="display:none;">
-                        <!--JS injects successful analysis jobs here-->
+                    <div id="recommendations-empty-state" class="empty-state" role="status" hidden></div>
+                    <div id="recommendations-analysis-panel" role="tabpanel" aria-labelledby="recommendations-analysis-tab" tabindex="0">
+                        <div id="recommendations-list" class="sessions-list"></div>
+                    </div>
+                    <div id="recommendations-generation-panel" role="tabpanel" aria-labelledby="recommendations-generation-tab" tabindex="0" hidden>
+                        <div id="recommendations-generation-list" class="sessions-list"></div>
                     </div>
                 </div>
 
@@ -1775,7 +1782,31 @@
                     <h3 id="progress-title" style="margin-top: 1.5rem; font-size: 1.25rem;">Working...</h3>
                     <p id="progress-message" style="margin-top: 0.5rem; opacity: 0.8; font-size: 0.95rem;">Please wait a
                         moment.</p>
-                    <button type="button" id="progress-cancel-btn" class="btn btn-secondary" style="width: auto; margin-top: 1.25rem; display: none;">Cancel</button>
+                </div>
+            </div>
+
+            <div id="artifact-progress-overlay" class="modal-overlay" role="dialog" aria-modal="true"
+                aria-labelledby="artifact-progress-title" hidden>
+                <div class="annotation-modal">
+                    <div class="modal-header">
+                        <h3 id="artifact-progress-title">Generating artifact</h3>
+                        <span class="artifact-progress-time">Elapsed <time id="artifact-progress-elapsed">0:00</time></span>
+                    </div>
+                    <div class="modal-body">
+                        <div class="artifact-progress-context">
+                            <strong id="artifact-progress-name"></strong>
+                            <span id="artifact-progress-model"></span>
+                        </div>
+                        <p id="artifact-progress-current" role="status"></p>
+                        <p id="artifact-progress-step-time" class="input-hint">Current step <time>0:00</time></p>
+                        <p id="artifact-progress-connection" class="input-hint" role="status" hidden></p>
+                        <ol id="artifact-progress-timeline" aria-label="Generation timeline"></ol>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" id="artifact-progress-cancel" class="btn btn-secondary">Cancel generation</button>
+                        <button type="button" id="artifact-progress-close" class="btn btn-secondary" hidden>Close</button>
+                        <button type="button" id="artifact-progress-open" class="btn btn-primary" hidden>Open Artifacts</button>
+                    </div>
                 </div>
             </div>
 
@@ -1940,12 +1971,14 @@
                         <h3 id="asset-modal-title"><i class="ph ph-magic-wand"></i> Generate Plugin</h3>
                         <button type="button" id="close-asset-config-btn" class="icon-btn"><i class="ph ph-x"></i></button>
                     </div>
-                    <div class="modal-body" style="max-height: 70vh; overflow-y: auto;">
+                    <div class="modal-body">
                         <div class="input-group">
                             <label>Recommendation</label>
                             <div id="asset-info-block" class="recommendation-details-body" style="border: 1px solid var(--panel-border); border-radius: 10px; padding: 0.85rem 1rem;">
                                 <div class="recommendation-detail-row" id="asset-info-problem"><strong>Problem:</strong> —</div>
                                 <div class="recommendation-detail-row" id="asset-info-gain"><strong>Expected Gain:</strong> —</div>
+                                <div class="recommendation-detail-row" id="asset-info-build" hidden></div>
+                                <div class="recommendation-detail-row" id="asset-info-test" hidden></div>
                             </div>
                         </div>
                         <div class="input-group" id="asset-notes-group" style="display: none;">
@@ -2015,13 +2048,14 @@
                             <div id="asset-fetch-error" class="error-label" style="display: none; color: var(--status-error); font-size: 0.82rem; margin-top: 0.6rem; padding: 0.4rem 0.6rem; border-radius: 4px; background: rgba(var(--status-error-rgb, 255, 68, 68), 0.1);"></div>
                         </div>
                     </div>
-                    <div class="modal-footer" style="justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
+                    <div class="modal-footer asset-config-footer">
+                        <p id="asset-generation-status" class="input-hint" role="status" aria-live="polite" hidden></p>
                         <button type="button" id="asset-fetch-models-btn" class="btn btn-secondary" style="width: auto;">
                             <i class="ph ph-arrows-clockwise"></i> Fetch Models
                         </button>
                         <div style="display: flex; gap: 0.75rem; margin-left: auto;">
                             <button type="button" id="cancel-asset-config-btn" class="btn btn-secondary">Cancel</button>
-                            <button type="button" id="confirm-asset-config-btn" class="btn btn-primary">Generate</button>
+                            <button type="button" id="confirm-asset-config-btn" class="btn btn-primary" aria-describedby="asset-generation-status" disabled>Generate</button>
                         </div>
                     </div>
                 </div>

@@ -58,6 +58,45 @@ def test_analysis_trial_helper_is_requested_and_templated():
     assert "Never include recovered flags" in prompt
 
 
+@pytest.mark.parametrize("span", ["Entire Session", "Last 5 Minutes"])
+def test_tooling_recommendations_request_build_and_test_guidance(span):
+    import app
+
+    outputs = ["tooling_assets"]
+    template = app._build_analysis_output_template(span, outputs)
+    prompt = app._build_system_prompt_for_analysis(
+        span, app._format_analysis_sections(app._analysis_required_sections(span, outputs)), True, outputs
+    )
+    assert "- Build Recommendation:" in template
+    assert "- Test Recommendation:" in template
+    assert "Build Recommendation, Test Recommendation" in prompt or "- Build Recommendation:" in prompt
+    assert "known-input" in prompt
+
+
+def test_tooling_analysis_rejects_asset_without_build_or_test_guidance():
+    import app
+
+    sections = app._analysis_required_sections("Entire Session", ["tooling_assets"])
+    response = "\n\n".join("## " + section + "\n- Finding." for section in sections)
+    response = response.replace(
+        "## Recommended Tooling Assets\n- Finding.",
+        "## Recommended Tooling Assets\n"
+        "- Type: new MCP tool\n"
+        "- Name: Log Review\n"
+        "- Problem: Repeated manual review\n"
+        "- Expected Gain: Save two steps\n"
+        "- AI Scaffolding Details: Summarize logs.",
+    )
+    assert not app._analysis_response_is_valid(response, "Entire Session", ["tooling_assets"])
+    response = response.replace(
+        "- AI Scaffolding Details:",
+        "- Build Recommendation: Accept log paths and emit JSON.\n"
+        "- Test Recommendation: Check help, known input, and missing paths.\n"
+        "- AI Scaffolding Details:",
+    )
+    assert app._analysis_response_is_valid(response, "Entire Session", ["tooling_assets"])
+
+
 @pytest.mark.parametrize("invalid_passes", [0, 1, 2, 3])
 def test_analysis_retry_validation(monkeypatch, tmp_path, invalid_passes):
     import app
@@ -102,6 +141,8 @@ def test_analysis_scaffold_to_generated_artifact(monkeypatch, tmp_path, kind):
         "- Name: Log Review\n"
         "- Problem: Repeated manual log review\n"
         "- Expected Gain: Save two manual steps\n"
+        "- Build Recommendation: Accept log paths and emit a concise JSON summary.\n"
+        "- Test Recommendation: Verify help, a known log summary, and a missing path error.\n"
         "- AI Scaffolding Details: Summarize local log files.\n"
         "## Recommended Next Changes\n- Review the result.\n"
     )
@@ -110,6 +151,8 @@ def test_analysis_scaffold_to_generated_artifact(monkeypatch, tmp_path, kind):
     asset, = response.get_json()["assets"]
     assert asset["name"] == "Log_Review"
     assert "Summarize local log files." in asset["prompt_content"]
+    assert "**Build Recommendation**: Accept log paths and emit a concise JSON summary." in asset["prompt_content"]
+    assert "**Test Recommendation**: Verify help, a known log summary, and a missing path error." in asset["prompt_content"]
     assert "Recommended Next Changes" not in asset["prompt_content"]
     assert app._infer_plugin_kind(None, asset["prompt_content"]) == kind
 
@@ -144,6 +187,25 @@ def test_analysis_scaffold_to_generated_artifact(monkeypatch, tmp_path, kind):
     else:
         assert json.loads((target / "manifest.json").read_text())["name"] == "log_review"
         assert (target / "review.py").read_text().strip() == 'print("Review logs")'
+
+
+def test_legacy_tooling_recommendations_still_create_scaffolding(monkeypatch, tmp_path):
+    import app
+
+    monkeypatch.setattr(app, "RUNS_DIR", str(tmp_path))
+    app._create_scaffolding_from_analysis(
+        "run_legacy",
+        "## Recommended Tooling Assets\n"
+        "- Type: new MCP tool\n"
+        "- Name: Legacy Tool\n"
+        "- Problem: Repeated steps\n"
+        "- Expected Gain: Save two steps\n"
+        "- AI Scaffolding Details: Automate the repeated steps.\n",
+    )
+    response = app.app.test_client().get("/api/sessions/run_legacy/scaffolding")
+    asset, = response.get_json()["assets"]
+    assert asset["name"] == "Legacy_Tool"
+    assert "Automate the repeated steps." in asset["prompt_content"]
 
 
 @pytest.fixture(autouse=True)

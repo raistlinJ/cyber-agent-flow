@@ -214,27 +214,43 @@ def generate_artifact(kind, target_path, messages, host, api_key, model, ssl_ver
                if kind in DOCUMENT_KINDS else "Write manifest.json, implementation files, tests/suite.json, and fixtures.")
         )
         for attempt in range(1, MAX_ATTEMPTS + 1):
-            progress(f"Claude Code is {'generating' if attempt == 1 else 'repairing'} files with {model} (attempt {attempt}/{MAX_ATTEMPTS})")
+            action = "writing the artifact files" if attempt == 1 else "repairing the artifact"
+            progress(f"Attempt {attempt} of {MAX_ATTEMPTS} · Claude Code is {action}")
             details = run_claude(workspace, prompt, host, api_key, model, ssl_verify, cancel_check, lock_tests=frozen_tests is not None)
             trace.append({"attempt": attempt, **details})
             try:
                 files = read_generated_files(workspace)
+                turns = details.get("num_turns")
+                turn_summary = f" after {turns} model turns" if isinstance(turns, int) else ""
+                progress(f"Attempt {attempt} · Validating {len(files)} staged files{turn_summary}")
                 if frozen_tests is not None and {name: text for name, text in files.items() if name.startswith("tests/")} != frozen_tests:
                     raise ValueError("Repair attempted to modify the frozen test plan or fixtures.")
                 if kind in DOCUMENT_KINDS:
                     files = validate_document_files(kind, files, Path(target_path).stem if kind == "playbook" else Path(target_path).name)
+                    progress(f"Attempt {attempt} · Document validation passed")
                     break
                 files = validate_tool_files(files, require_tests=True)
                 # Apply normalized manifest fields before testing the exact files to publish.
                 (workspace / "manifest.json").write_text(files["manifest.json"], encoding="utf-8")
                 frozen_tests = {name: text for name, text in files.items() if name.startswith("tests/")}
-                progress(f"Running container tests for attempt {attempt}/{MAX_ATTEMPTS}")
+                check_count = len(json.loads(files["tests/suite.json"])["cases"])
+                progress(f"Attempt {attempt} · Running {check_count} checks in Docker")
                 report = TestRun(staging, "artifact", "generation").execute(cancel_check=cancel_check)
                 check_cancelled(cancel_check)
                 reports.append(report)
                 trace[-1]["test_status"] = report["status"]
+                cases = report.get("cases") or []
+                if cases:
+                    passed = sum(case.get("status") == "passed" or
+                                 (case.get("status") is None and not case.get("failures")) for case in cases)
+                    progress(f"Attempt {attempt} · {passed} of {len(cases)} Docker checks passed")
+                elif report["status"] == "blocked":
+                    progress(f"Attempt {attempt} · Docker tests unavailable. Check the test runner setup under Artifacts.")
+                else:
+                    progress(f"Attempt {attempt} · Docker test run {report['status']}")
                 if report["status"] != "failed" or attempt == MAX_ATTEMPTS:
                     break
+                progress(f"Attempt {attempt} · Preparing a repair for the failed checks")
                 feedback = "Container test failures:\n" + json.dumps(report["cases"], indent=2)[:30000]
             except ValueError as exc:
                 trace[-1]["validation_error"] = str(exc)
@@ -242,6 +258,7 @@ def generate_artifact(kind, target_path, messages, host, api_key, model, ssl_ver
                     raise
                 if attempt == MAX_ATTEMPTS:
                     raise
+                progress(f"Attempt {attempt} · File validation failed. Preparing a repair.")
                 feedback = "Validation failed: " + str(exc)
             current_files = read_generated_files(workspace)
             contents = json.dumps(current_files, indent=2)

@@ -42,11 +42,17 @@ def test_generation_repairs_code_and_preserves_test_contract(monkeypatch, tmp_pa
         return self.finish("failed" if "wrong" in code else "passed", cases=[{"name": "hello", "failures": ["missing hello"] if "wrong" in code else []}])
     monkeypatch.setattr(generation.TestRun, "execute", tests)
     target = tmp_path / "output"
-    result = generation.generate_artifact("mcp_tool", str(target), [{"content": "Say hello"}], "http://localhost:8080/v1", None, "own-model")
+    progress = []
+    result = generation.generate_artifact("mcp_tool", str(target), [{"content": "Say hello"}],
+                                          "http://localhost:8080/v1", None, "own-model",
+                                          progress_callback=progress.append)
     assert len(calls) == 2
     assert calls[1][1]["lock_tests"] is True
     assert "missing hello" in calls[1][0]
     assert [report["status"] for report in result["test_reports"]] == ["failed", "passed"]
+    assert progress.index("Attempt 1 · 0 of 1 Docker checks passed") < progress.index(
+        "Attempt 2 · 1 of 1 Docker checks passed"
+    ) < progress.index("Publishing validated artifact files")
     assert (target / "hello.py").read_text() == files["hello.py"]
 
 

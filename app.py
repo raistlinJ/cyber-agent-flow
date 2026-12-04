@@ -15,7 +15,7 @@ import fcntl
 import shutil #this will be for the clear button to clear runs
 import uuid
 import tempfile
-from datetime import datetime
+from datetime import datetime, timezone
 from timestamp_utils import now_timestamp
 from durable_event_store import DurableEventStore
 from gen_tool_tests import TestRun, TestBusyError, latest_report, write_report, tool_path, fingerprint
@@ -924,6 +924,8 @@ def _build_analysis_output_template(span_req: str, analysis_outputs=None) -> str
             "- Name: <short descriptive name>\n"
             "- Problem: <what recurring issue or delay it addresses>\n"
             "- Expected Gain: <estimated time, turns, or manual-step reduction>\n"
+            "- Build Recommendation: <implementation approach, inputs, outputs, and dependencies; one line>\n"
+            "- Test Recommendation: <specific success, failure, and edge cases with expected results; one line>\n"
             "- AI Scaffolding Details: <detailed prompt for an AI coding assistant (like Claude) to create this asset. Include necessary context, inputs, expected outputs, and constraints.>"
         ),
         "Progress Analysis": (
@@ -1044,6 +1046,19 @@ def _analysis_response_is_valid(response_text: str, span_req: str, analysis_outp
 
     if not all(section.lower() in text for section in required_sections):
         return False
+
+    if "tooling_assets" in _normalize_analysis_outputs(analysis_outputs):
+        import re
+        assets_heading = re.search(r"(?im)^#{0,6}[ \t]*Recommended Tooling Assets[ \t]*$", response_text)
+        if assets_heading:
+            next_heading = re.search(r"(?im)^#{0,6}[ \t]*Recommended Next Changes[ \t]*$", response_text[assets_heading.end():])
+            assets_text = response_text[assets_heading.end():assets_heading.end() + next_heading.start()] if next_heading else response_text[assets_heading.end():]
+            asset_blocks = re.split(r"(?im)^[ \t]*-[ \t]*Type:[ \t]*", assets_text)[1:]
+            for block in asset_blocks:
+                if not re.search(r"(?im)^[ \t]*-[ \t]*Build Recommendation:[ \t]*\S", block):
+                    return False
+                if not re.search(r"(?im)^[ \t]*-[ \t]*Test Recommendation:[ \t]*\S", block):
+                    return False
 
     bad_starts = (
         "you're very welcome",
@@ -1313,7 +1328,7 @@ def _write_plugin_job_record(run_id: str, job_id: str, record: dict):
     _atomic_write_text(_plugin_job_json_path(run_id, job_id), json.dumps(_to_json_safe(record), indent=2))
 
 
-def _update_plugin_job_state(run_id: str, job_id: str, **updates):
+def _update_plugin_job_state(run_id: str, job_id: str, *, record_progress=False, **updates):
     updates = {k: v for k, v in updates.items() if v is not None}
     if not updates:
         return
@@ -1322,6 +1337,9 @@ def _update_plugin_job_state(run_id: str, job_id: str, **updates):
         current = dict(_plugin_jobs.get(job_id, {}))
         if current.get("status") == "canceled" and updates.get("status") != "canceled":
             return
+        if record_progress:
+            event = {"time": datetime.now(timezone.utc).isoformat(), "message": updates["status_detail"]}
+            current["progress"] = [*current.get("progress", []), event]
         current.update(updates)
         _plugin_jobs[job_id] = current
         _write_plugin_job_record(run_id, job_id, current)
@@ -1346,6 +1364,11 @@ def _mark_plugin_job_cancelled(run_id: str, job_id: str, status_detail: str = "C
     with _plugin_jobs_lock:
         current = dict(base_record or {})
         current.update(_plugin_jobs.get(job_id, {}))
+        if current.get("status") != "running":
+            return current
+        if "progress" in current:
+            event = {"time": datetime.now(timezone.utc).isoformat(), "message": status_detail}
+            current["progress"] = [*current["progress"], event]
         current.update({
             "job_id": job_id,
             "run_id": current.get("run_id") or run_id,
@@ -1436,7 +1459,10 @@ def _build_system_prompt_for_analysis(span_req, sections_text, meaningful_eviden
                 "- Name: <short descriptive name, e.g. my_tool_name>\n"
                 "- Problem: <what recurring issue or delay it addresses>\n"
                 "- Expected Gain: <estimated time, turns, or manual-step reduction>\n"
+                "- Build Recommendation: <concrete implementation approach, inputs, outputs, and dependencies in one line>\n"
+                "- Test Recommendation: <specific success, failure, and edge cases with expected outputs in one line>\n"
                 "- AI Scaffolding Details: <detailed prompt for an AI coding assistant (like Claude) to create this asset. Include necessary context, inputs, expected outputs, and constraints.>\n\n"
+                "For MCP tools, make the test recommendation executable in the generated tool test runner: a smoke check, a known-input/expected-output check, and an invalid-input check. Distinguish evidence from assumptions; do not invent observed behavior.\n\n"
                 if "tooling_assets" in normalized_outputs else ""
             )
             + (
@@ -1477,7 +1503,8 @@ def _build_system_prompt_for_analysis(span_req, sections_text, meaningful_eviden
             )
             + (
                 "In Recommended Tooling Assets, propose only the highest-leverage additions or instruction files that would accelerate the current type of workflow. "
-                "For each one, use this exact mini-template: Type, Name, Problem, Expected Gain, Why Better Than Prompting Alone, Starter Prompt. "
+                "For each one, use this exact mini-template: Type, Name, Problem, Expected Gain, Build Recommendation, Test Recommendation, AI Scaffolding Details. "
+                "For MCP tools, name concrete smoke, known-input, and invalid-input checks with expected output. "
                 if "tooling_assets" in normalized_outputs else ""
             )
             + (
@@ -2610,6 +2637,8 @@ def cancel_plugin_job(job_id):
         "Canceled by user; stopping Claude Code and active tests",
         base_record=record,
     )
+    if canceled_record.get("status") != "canceled":
+        return jsonify({"success": False, "error": "The job already finished."}), 409
     app.logger.info('Plugin job cancel requested job_id=%s run_id=%s', job_id, run_id)
     return jsonify({"success": True, "job": canceled_record})
 
@@ -2629,6 +2658,25 @@ def list_plugin_jobs():
     )
     return jsonify({"jobs": sorted_jobs})
 
+
+@app.get('/api/sessions/<run_id>/artifact-generation/<job_id>')
+def artifact_generation_progress(run_id, job_id):
+    _validate_run_id(run_id)
+    _validate_filename(job_id)
+    with _plugin_jobs_lock:
+        record = _plugin_jobs.get(job_id)
+    if record is None:
+        try:
+            with open(_plugin_job_json_path(run_id, job_id), encoding="utf-8") as handle:
+                record = json.load(handle)
+        except FileNotFoundError:
+            abort(404, description="Generation job not found.")
+    if record.get("run_id") != run_id or record.get("generation_backend") != "claude_cli":
+        abort(404, description="Generation job not found.")
+    fields = ("status", "status_detail", "error", "progress", "test_id")
+    return jsonify({field: record.get(field) for field in fields})
+
+
 def _perform_plugin_generation(plugin_kind, target_path, messages, provider, host, api_key, model, ssl_verify, cancel_check=None, progress_callback=None):
     """Use Claude Code with the selected model's Anthropic-compatible endpoint."""
     return generate_artifact(plugin_kind, target_path, messages, host, api_key, model, ssl_verify,
@@ -2640,16 +2688,20 @@ def _plugin_job_wrapper(job_id, run_id, plugin_kind, safe_name, target_path, ass
     def _cancelled():
         return _plugin_job_is_cancelled(job_id)
 
+    def progress(detail):
+        _update_plugin_job_state(run_id, job_id, status_detail=detail, record_progress=True)
+
     try:
         if _cancelled():
             return
-        _update_plugin_job_state(run_id, job_id, status_detail=f"Starting Claude Code with {model}")
+        progress("Preparing the generation workspace")
         generation = _perform_plugin_generation(
             plugin_kind, target_path, messages, provider, host, api_key, model, ssl_verify, cancel_check=_cancelled,
-            progress_callback=lambda detail: _update_plugin_job_state(run_id, job_id, status_detail=detail),
+            progress_callback=progress,
         ) or {}
         if _cancelled():
             return
+        progress("Saving artifact provenance and check results")
         _write_plugin_provenance(plugin_kind, safe_name, run_id, asset_name, messages[-1]['content'])
         reports = generation.pop("test_reports", [])
         for report in reports:
@@ -2663,7 +2715,8 @@ def _plugin_job_wrapper(job_id, run_id, plugin_kind, safe_name, target_path, ass
             generation["validation"] = validation
             detail += f" Validation: {validation['status']}."
         _update_plugin_job_state(run_id, job_id, status="success", status_detail=detail, generation=generation,
-                                 test_id=reports[-1]["test_id"] if reports else None, end_time=datetime.now().isoformat())
+                                 test_id=reports[-1]["test_id"] if reports else None, end_time=datetime.now().isoformat(),
+                                 record_progress=True)
         if plugin_kind == 'mcp_tool' and not reports and not _cancelled():
             try:
                 report = _start_plugin_tests(safe_name, "generation")
@@ -2677,7 +2730,8 @@ def _plugin_job_wrapper(job_id, run_id, plugin_kind, safe_name, target_path, ass
         if _cancelled():
             return
         detail = _safe_client_error(str(exc), 'Plugin generation failed.')
-        _update_plugin_job_state(run_id, job_id, status="failed", status_detail=detail, error=detail, end_time=datetime.now().isoformat())
+        _update_plugin_job_state(run_id, job_id, status="failed", status_detail=detail, error=detail,
+                                 end_time=datetime.now().isoformat(), record_progress=True)
     finally:
         with _plugin_jobs_lock:
             _plugin_generation_targets.discard(os.path.abspath(target_path))
@@ -2814,6 +2868,7 @@ def generate_scaffolding():
         "model": model,
         "status": "running",
         "status_detail": f"Starting Claude Code with {model}",
+        "progress": [{"time": datetime.now(timezone.utc).isoformat(), "message": "Generation request accepted"}],
         "start_time": start_time,
         "last_update_time": start_time,
         "end_time": None,
@@ -4273,7 +4328,9 @@ def _create_scaffolding_from_analysis(run_id, response_text):
     if not response_text:
         return
     pattern = re.compile(
-        r"- Type:\s*(.*?)\n- Name:\s*(.*?)\n- Problem:\s*(.*?)\n- Expected Gain:\s*(.*?)\n- AI Scaffolding Details:\s*(.*?)(?=\n- Type:|\n## |\Z)",
+        r"- Type:[ \t]*(.*?)\n- Name:[ \t]*(.*?)\n- Problem:[ \t]*(.*?)\n- Expected Gain:[ \t]*(.*?)\n"
+        r"(?:- Build Recommendation:[ \t]*(.*?)\n)?(?:- Test Recommendation:[ \t]*(.*?)\n)?"
+        r"- AI Scaffolding Details:[ \t]*(.*?)(?=\n- Type:|\n## |\Z)",
         re.DOTALL | re.IGNORECASE
     )
     matches = pattern.findall(response_text)
@@ -4284,7 +4341,7 @@ def _create_scaffolding_from_analysis(run_id, response_text):
     scaffolding_dir = os.path.join(RUNS_DIR, run_id, "scaffolding")
     os.makedirs(scaffolding_dir, exist_ok=True)
 
-    for type_val, name_val, problem_val, gain_val, scaffolding_details in matches:
+    for type_val, name_val, problem_val, gain_val, build_recommendation, test_recommendation, scaffolding_details in matches:
         safe_name = re.sub(r'[^a-zA-Z0-9_\-]', '_', name_val.strip())
         if not safe_name:
             continue
@@ -4296,6 +4353,12 @@ def _create_scaffolding_from_analysis(run_id, response_text):
         prompt_content += f"**Type**: {type_val.strip()}\n"
         prompt_content += f"**Problem addressed**: {problem_val.strip()}\n"
         prompt_content += f"**Expected Gain**: {gain_val.strip()}\n\n"
+        if build_recommendation:
+            prompt_content += f"**Build Recommendation**: {build_recommendation.strip()}\n"
+        if test_recommendation:
+            prompt_content += f"**Test Recommendation**: {test_recommendation.strip()}\n"
+        if build_recommendation or test_recommendation:
+            prompt_content += "\n"
         prompt_content += f"## AI Scaffolding Details\n\n{scaffolding_details.strip()}\n"
 
         with open(os.path.join(asset_dir, "CLAUDE_PROMPT.md"), "w") as f:

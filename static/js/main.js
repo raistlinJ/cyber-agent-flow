@@ -4946,36 +4946,73 @@ document.addEventListener('DOMContentLoaded', () => {
     const assetConfigModal = document.getElementById('asset-config-modal-overlay');
     const artifactTypes = JSON.parse(document.getElementById('artifact-type-catalog').textContent);
     const assetTerminalModal = document.getElementById('asset-terminal-modal-overlay');
+    const assetNameInput = document.getElementById('asset-name-input');
+    const assetProvider = document.getElementById('asset-provider-select');
+    const assetUrl = document.getElementById('asset-url-input');
+    const assetApiKey = document.getElementById('asset-api-key');
+    const assetSslVerify = document.getElementById('asset-ssl-verify-toggle');
+    const assetModel = document.getElementById('asset-model-select');
+    const assetFetchButton = document.getElementById('asset-fetch-models-btn');
+    const assetFetchError = document.getElementById('asset-fetch-error');
+    const assetGenerateButton = document.getElementById('confirm-asset-config-btn');
+    const assetGenerationStatus = document.getElementById('asset-generation-status');
     let _activeAssetConfig = null;
+    let assetGenerationPending = false;
     let _activeAssetTerminalId = null;
     let _assetTerminalEventSource = null;
 
+    function updateAssetGenerateState(error = '') {
+        const name = assetNameInput.value.trim();
+        const url = assetUrl.value.trim();
+        const missing = !/^[A-Za-z0-9_-]+$/.test(name)
+            ? 'Enter an artifact name using letters, numbers, hyphens, or underscores.'
+            : !url || !assetUrl.validity.valid
+                ? 'Enter a valid instance URL.'
+                : !assetModel.value ? 'Fetch models and select a model to continue.' : '';
+        assetGenerateButton.disabled = !_activeAssetConfig || assetGenerationPending || assetFetchButton.disabled || Boolean(missing);
+        const message = assetGenerationPending ? 'Starting generation…' : error || missing;
+        assetGenerationStatus.textContent = message;
+        assetGenerationStatus.hidden = !message;
+        assetGenerationStatus.classList.toggle('is-error', Boolean(error));
+    }
+
+    function setAssetModel(model = '', label = '') {
+        assetModel.replaceChildren(model
+            ? new Option(label || model, model, true, true)
+            : new Option('Fetch models to load options', '', true, true));
+        assetModel.disabled = !model;
+        assetFetchError.style.display = 'none';
+        updateAssetGenerateState();
+    }
+
     function openAssetConfigModal(assetName, runId, meta = {}) {
+        if (assetGenerationPending) return;
+        attachModalToViewportRoot(assetConfigModal);
+        attachModalToViewportRoot(progressModal);
         _activeAssetConfig = { assetName, runId, kind: meta.kind || 'mcp_tool', analysisJobId: meta.analysisJobId || null };
         document.getElementById('asset-kind-select').value = _activeAssetConfig.kind;
-        document.getElementById('asset-name-input').value = assetName;
-        document.getElementById('asset-name-input').readOnly = !meta.analysisJobId;
+        assetNameInput.value = assetName;
+        assetNameInput.readOnly = !meta.analysisJobId;
         document.getElementById('asset-instructions-input').value = '';
-
-        // Auto-fill from active global context
-        const providerSelect = document.getElementById('provider-select');
-        const ollamaUrlInput = document.getElementById('ollama-url');
-        const apiKeyInput = document.getElementById('api-key');
-
-        const assetProvider = document.getElementById('asset-provider-select');
-        const assetUrl = document.getElementById('asset-url-input');
-        const assetApiKey = document.getElementById('asset-api-key');
 
         assetProvider.value = ['ollama_direct', 'claude'].includes(providerSelect.value) ? providerSelect.value : 'openai';
         assetUrl.value = ollamaUrlInput.value || (assetProvider.value === 'ollama_direct' ? 'http://localhost:11434' : 'http://localhost:8080');
         assetApiKey.value = apiKeyInput.value || '';
-        document.getElementById('asset-ssl-verify-toggle').checked = true;
+        assetSslVerify.checked = sslVerifyToggle.checked;
+        setAssetModel(modelSelect.value, modelSelect.selectedOptions[0]?.textContent);
 
         const kindLabel = artifactTypes[_activeAssetConfig.kind]?.label || 'Artifact';
         document.getElementById('asset-kind-hint').textContent = artifactTypes[_activeAssetConfig.kind]?.checks || '';
-        document.getElementById('asset-modal-title').innerHTML = `<i class="ph ph-magic-wand"></i> Generate ${kindLabel}: ${escapeHtml(assetName)}`;
+        const title = assetName ? `Generate ${kindLabel}: ${assetName}` : 'Create custom artifact';
+        document.getElementById('asset-modal-title').innerHTML = `<i class="ph ph-magic-wand"></i> ${escapeHtml(title)}`;
         document.getElementById('asset-info-problem').innerHTML = `<strong>Problem:</strong> ${escapeHtml(meta.problem || 'Not specified.')}`;
         document.getElementById('asset-info-gain').innerHTML = `<strong>Expected Gain:</strong> ${escapeHtml(meta.gain || 'Not specified.')}`;
+        const build = document.getElementById('asset-info-build');
+        build.hidden = !meta.build;
+        build.innerHTML = meta.build ? `<strong>Build Recommendation:</strong> ${escapeHtml(meta.build)}` : '';
+        const test = document.getElementById('asset-info-test');
+        test.hidden = !meta.test;
+        test.innerHTML = meta.test ? `<strong>Test Recommendation:</strong> ${escapeHtml(meta.test)}` : '';
 
         const notesGroup = document.getElementById('asset-notes-group');
         const notesBlock = document.getElementById('asset-info-notes');
@@ -4986,6 +5023,7 @@ document.addEventListener('DOMContentLoaded', () => {
             notesGroup.style.display = 'none';
         }
 
+        assetConfigModal.querySelector('.modal-body').scrollTop = 0;
         assetConfigModal.style.display = 'flex';
     }
     window.openAssetConfigModal = openAssetConfigModal; // Expose to global for button onclick
@@ -4997,33 +5035,35 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     window.showAlert = showAlert; // Expose to global for error handling
 
-    document.getElementById('asset-fetch-models-btn').addEventListener('click', async () => {
-        const provider = document.getElementById('asset-provider-select').value;
-        const url = document.getElementById('asset-url-input').value.trim();
-        const apiKey = document.getElementById('asset-api-key').value.trim();
-        const errorLabel = document.getElementById('asset-fetch-error');
-        const btn = document.getElementById('asset-fetch-models-btn');
-        const modelSelect = document.getElementById('asset-model-select');
+    for (const field of [assetProvider, assetUrl, assetApiKey, assetSslVerify]) {
+        field.addEventListener('input', () => setAssetModel());
+    }
+    assetNameInput.addEventListener('input', () => updateAssetGenerateState());
+    assetModel.addEventListener('change', () => updateAssetGenerateState());
 
-        await fetchModelsIntoSelect({
-            url: url,
-            provider: provider,
-            apiKey: apiKey,
-            sslVerify: document.getElementById('asset-ssl-verify-toggle').checked,
-            button: btn,
-            errorLabel: errorLabel,
-            selectElement: modelSelect,
+    assetFetchButton.addEventListener('click', async () => {
+        const preferredModel = assetModel.value || modelSelect.value;
+        let fetchError = '';
+        const request = fetchModelsIntoSelect({
+            url: assetUrl.value.trim(),
+            provider: assetProvider.value,
+            apiKey: assetApiKey.value.trim(),
+            sslVerify: assetSslVerify.checked,
+            button: assetFetchButton,
+            errorLabel: assetFetchError,
+            selectElement: assetModel,
             progressTitleText: 'Fetching Models',
             successMessage: 'Models loaded.',
-            onSuccess: (models) => {
-                // Pre-select if global model matches
-                const globalModel = document.getElementById('model-select').value;
-                if (models.some(m => m.id === globalModel)) {
-                    modelSelect.value = globalModel;
+            onSuccess: models => {
+                if (models.some(model => (typeof model === 'string' ? model : model.id) === preferredModel)) {
+                    assetModel.value = preferredModel;
                 }
             },
-            onFailure: () => {}
+            onFailure: error => { fetchError = error?.message || 'No models were returned by the selected endpoint.'; },
         });
+        updateAssetGenerateState();
+        await request;
+        updateAssetGenerateState(fetchError);
     });
 
     document.getElementById('cancel-asset-config-btn').addEventListener('click', () => {
@@ -5035,67 +5075,133 @@ document.addEventListener('DOMContentLoaded', () => {
         _activeAssetConfig = null;
     });
 
-    let _activePluginJobId = null;
+    const artifactProgressOverlay = document.getElementById('artifact-progress-overlay');
+    const artifactProgressTitle = document.getElementById('artifact-progress-title');
+    const artifactProgressCurrent = document.getElementById('artifact-progress-current');
+    const artifactProgressConnection = document.getElementById('artifact-progress-connection');
+    const artifactProgressTimeline = document.getElementById('artifact-progress-timeline');
+    const artifactProgressElapsed = document.getElementById('artifact-progress-elapsed');
+    const artifactProgressStep = document.getElementById('artifact-progress-step-time');
+    const artifactProgressStepTime = artifactProgressStep.querySelector('time');
+    const artifactProgressCancel = document.getElementById('artifact-progress-cancel');
+    const artifactProgressClose = document.getElementById('artifact-progress-close');
+    const artifactProgressOpen = document.getElementById('artifact-progress-open');
+    let activeGeneration = null;
 
-    async function pollPluginGenerationJob(jobId, assetName) {
-        _activePluginJobId = jobId;
-        const cancelBtn = document.getElementById('progress-cancel-btn');
-        if (cancelBtn) cancelBtn.style.display = '';
+    function formatGenerationTime(milliseconds) {
+        const seconds = Math.max(0, Math.floor(milliseconds / 1000));
+        return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+    }
 
-        while (_activePluginJobId === jobId) {
-            await new Promise(resolve => setTimeout(resolve, 2000));
-            if (_activePluginJobId !== jobId) return; // superseded or canceled locally
-            try {
-                const res = await fetch('/api/plugins/jobs');
-                const data = await res.json();
-                const job = (data.jobs || []).find(j => j.job_id === jobId);
-                if (!job) continue;
-                if (job.status === 'success') {
-                    progressModal.style.display = 'none';
-                    if (cancelBtn) cancelBtn.style.display = 'none';
-                    _activePluginJobId = null;
-                    await loadPluginsIntoConfig();
-                    showAlert(`Generated "${assetName}". ${job.status_detail || ''}`, 'success');
-                    return;
+    function renderGenerationTimeline(events) {
+        if (artifactProgressTimeline.childElementCount === events.length) return;
+        const started = Date.parse(events[0]?.time);
+        artifactProgressTimeline.replaceChildren(...events.map(event => {
+            const row = document.createElement('li');
+            const time = document.createElement('time');
+            time.dateTime = event.time;
+            time.textContent = formatGenerationTime(Date.parse(event.time) - started);
+            const message = document.createElement('span');
+            message.textContent = event.message;
+            row.append(time, message);
+            return row;
+        }));
+    }
+
+    async function pollPluginGenerationJob(jobId, runId, assetName, kind, model) {
+        const generation = { jobId, started: Date.now() };
+        activeGeneration = generation;
+        attachModalToViewportRoot(artifactProgressOverlay);
+        artifactProgressTitle.textContent = 'Generating artifact';
+        document.getElementById('artifact-progress-name').textContent = `${assetName} · ${artifactTypes[kind].label}`;
+        document.getElementById('artifact-progress-model').textContent = model;
+        artifactProgressCurrent.textContent = 'Waiting for the generation worker…';
+        artifactProgressConnection.hidden = true;
+        artifactProgressTimeline.replaceChildren();
+        artifactProgressElapsed.textContent = '0:00';
+        artifactProgressStepTime.textContent = '0:00';
+        artifactProgressStep.hidden = false;
+        artifactProgressCancel.hidden = false;
+        artifactProgressCancel.disabled = false;
+        artifactProgressClose.hidden = true;
+        artifactProgressOpen.hidden = true;
+        artifactProgressOverlay.hidden = false;
+        artifactProgressCancel.focus();
+
+        const showElapsed = (end = Date.now()) => {
+            artifactProgressElapsed.textContent = formatGenerationTime(end - generation.started);
+            artifactProgressStepTime.textContent = formatGenerationTime(end - (generation.stepStarted || generation.started));
+        };
+        const clock = setInterval(showElapsed, 1000);
+        const endpoint = `/api/sessions/${encodeURIComponent(runId)}/artifact-generation/${encodeURIComponent(jobId)}`;
+
+        try {
+            while (activeGeneration === generation) {
+                try {
+                    const response = await fetch(endpoint, { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+                    if (!response.ok) throw new Error('Could not load generation progress.');
+                    const job = await response.json();
+                    const events = Array.isArray(job.progress) ? job.progress : [];
+                    if (events.length) {
+                        generation.started = Date.parse(events[0].time);
+                        generation.stepStarted = Date.parse(events.at(-1).time);
+                    }
+                    renderGenerationTimeline(events);
+                    artifactProgressConnection.hidden = true;
+                    artifactProgressCurrent.textContent = job.error || job.status_detail || 'Generation is in progress…';
+
+                    const titles = { success: 'Artifact generated', canceled: 'Generation canceled', failed: 'Generation failed' };
+                    if (Object.hasOwn(titles, job.status)) {
+                        const finished = Date.parse(events.at(-1)?.time);
+                        showElapsed(Number.isFinite(finished) ? finished : Date.now());
+                        artifactProgressStep.hidden = true;
+                        artifactProgressTitle.textContent = titles[job.status];
+                        artifactProgressCancel.hidden = true;
+                        artifactProgressClose.hidden = false;
+                        artifactProgressOpen.hidden = job.status !== 'success';
+                        artifactProgressClose.focus();
+                        activeGeneration = null;
+                        if (job.status === 'success') void loadPluginsIntoConfig();
+                        return;
+                    }
+                    showElapsed();
+                } catch {
+                    artifactProgressConnection.textContent = 'Could not refresh progress. Reconnecting…';
+                    artifactProgressConnection.hidden = false;
                 }
-                if (job.status === 'canceled') {
-                    progressModal.style.display = 'none';
-                    if (cancelBtn) cancelBtn.style.display = 'none';
-                    _activePluginJobId = null;
-                    showAlert(`Generation of "${assetName}" was canceled.`, 'error');
-                    return;
-                }
-                if (job.status === 'failed') {
-                    progressModal.style.display = 'none';
-                    if (cancelBtn) cancelBtn.style.display = 'none';
-                    _activePluginJobId = null;
-                    showAlert(`Generation failed: ${job.error || job.status_detail || 'unknown error'}`, 'error');
-                    return;
-                }
-                progressMsg.innerText = job.status_detail || 'Generating...';
-            } catch (err) {
-                // keep polling through transient network errors
+                await new Promise(resolve => setTimeout(resolve, 1000));
             }
+        } finally {
+            clearInterval(clock);
         }
     }
 
-    document.getElementById('progress-cancel-btn').addEventListener('click', async () => {
-        const jobId = _activePluginJobId;
-        if (!jobId) return;
-        const cancelBtn = document.getElementById('progress-cancel-btn');
-        cancelBtn.disabled = true;
+    artifactProgressClose.addEventListener('click', () => {
+        artifactProgressOverlay.hidden = true;
+    });
+
+    artifactProgressOpen.addEventListener('click', () => {
+        artifactProgressOverlay.hidden = true;
+        switchTab('config-pane');
+        document.getElementById('config-plugins-tab-btn').click();
+    });
+
+    artifactProgressCancel.addEventListener('click', async () => {
+        const generation = activeGeneration;
+        if (!generation) return;
+        artifactProgressCancel.disabled = true;
         try {
-            const res = await fetch(`/api/plugins/jobs/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' });
-            const data = await res.json();
-            if (!data.success) {
-                showAlert('Failed to cancel: ' + (data.error || 'unknown error'), 'error');
-            }
-            // The active poll loop will notice the canceled status on its next check
-            // and close the modal itself — nothing further to do here.
-        } catch (err) {
-            showAlert('Error canceling generation: ' + err.message, 'error');
-        } finally {
-            cancelBtn.disabled = false;
+            const response = await fetch(`/api/plugins/jobs/${encodeURIComponent(generation.jobId)}/cancel`, {
+                method: 'POST',
+                signal: AbortSignal.timeout(8000),
+            });
+            const data = await response.json();
+            if (!data.success) throw new Error(data.error || 'Could not cancel generation.');
+        } catch (error) {
+            if (activeGeneration !== generation) return;
+            artifactProgressConnection.textContent = error.message;
+            artifactProgressConnection.hidden = false;
+            artifactProgressCancel.disabled = false;
         }
     });
 
@@ -5306,59 +5412,46 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('config-plugins-tab-btn')?.addEventListener('click', loadPluginsIntoConfig);
     loadPluginsIntoConfig();
 
-    document.getElementById('confirm-asset-config-btn').addEventListener('click', async () => {
-        if (!_activeAssetConfig) return;
-        const artifactName = document.getElementById('asset-name-input').value.trim();
-        if (!artifactName || !/^[A-Za-z0-9_-]+$/.test(artifactName)) {
-            showAlert('Use letters, numbers, hyphens, or underscores for the artifact name.', 'error');
-            return;
-        }
-
-        const provider = document.getElementById('asset-provider-select').value;
-        const model = document.getElementById('asset-model-select').value;
-        const apiKey = document.getElementById('asset-api-key').value.trim();
-        const baseUrl = document.getElementById('asset-url-input').value.trim();
-        const sslVerify = document.getElementById('asset-ssl-verify-toggle').checked;
-        const btn = document.getElementById('confirm-asset-config-btn');
-
-        const originalText = btn.innerHTML;
-        btn.innerHTML = '<i class="ph ph-spinner ph-spin"></i> Starting...';
-        btn.disabled = true;
+    assetGenerateButton.addEventListener('click', async () => {
+        updateAssetGenerateState();
+        if (assetGenerateButton.disabled) return;
+        const artifactName = assetNameInput.value.trim();
+        const model = assetModel.value;
+        const { runId, kind, analysisJobId } = _activeAssetConfig;
+        assetGenerationPending = true;
+        updateAssetGenerateState();
+        let generationError = '';
 
         try {
             const res = await fetch('/api/scaffolding/generate', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    run_id: _activeAssetConfig.runId,
+                    run_id: runId,
                     asset_name: artifactName,
-                    analysis_job_id: _activeAssetConfig.analysisJobId,
+                    analysis_job_id: analysisJobId,
                     instructions: document.getElementById('asset-instructions-input').value,
-                    kind: _activeAssetConfig.kind,
-                    provider: provider,
-                    model: model,
-                    api_key: apiKey,
-                    base_url: baseUrl,
-                    ssl_verify: sslVerify
+                    kind,
+                    provider: assetProvider.value,
+                    model,
+                    api_key: assetApiKey.value.trim(),
+                    base_url: assetUrl.value.trim(),
+                    ssl_verify: assetSslVerify.checked
                 })
             });
             const data = await res.json();
             if (data.success) {
                 assetConfigModal.style.display = 'none';
-                progressTitle.innerText = 'Generating Artifact';
-                progressMsg.innerText = `Starting Claude Code with ${model}...`;
-                progressModal.style.display = 'flex';
-                pollPluginGenerationJob(data.job_id, artifactName);
-            } else if (data.collision) {
-                showAlert(data.error, 'error');
+                _activeAssetConfig = null;
+                void pollPluginGenerationJob(data.job_id, runId, artifactName, kind, model);
             } else {
-                showAlert('Failed to start generation: ' + data.error, 'error');
+                generationError = data.error || 'Could not start generation.';
             }
         } catch (err) {
-            showAlert('Error starting generation: ' + err.message, 'error');
+            generationError = 'Could not start generation. ' + err.message;
         } finally {
-            btn.innerHTML = originalText;
-            btn.disabled = false;
+            assetGenerationPending = false;
+            updateAssetGenerateState(generationError);
         }
     });
 

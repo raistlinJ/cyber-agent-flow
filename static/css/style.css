@@ -1123,20 +1123,111 @@ option {
     width: auto;
 }
 
-#analysis-config-modal-overlay .annotation-modal {
+#analysis-config-modal-overlay .annotation-modal,
+#asset-config-modal-overlay .annotation-modal {
     display: flex;
     flex-direction: column;
     max-height: calc(100vh - 3rem);
 }
 
 #analysis-config-modal-overlay .modal-header,
-#analysis-config-modal-overlay .modal-footer {
+#analysis-config-modal-overlay .modal-footer,
+#asset-config-modal-overlay .modal-header,
+#asset-config-modal-overlay .modal-footer {
     flex-shrink: 0;
 }
 
-#analysis-config-modal-overlay .modal-body {
+#analysis-config-modal-overlay .modal-body,
+#asset-config-modal-overlay .modal-body {
     min-height: 0;
     overflow-y: auto;
+}
+
+.asset-config-footer {
+    justify-content: space-between;
+    flex-wrap: wrap;
+}
+
+#artifact-progress-overlay {
+    z-index: 10000;
+}
+
+#artifact-progress-overlay[hidden],
+#artifact-progress-overlay button[hidden] {
+    display: none;
+}
+
+#artifact-progress-overlay .annotation-modal {
+    display: flex;
+    flex-direction: column;
+    max-width: 640px;
+    max-height: calc(100vh - 3rem);
+}
+
+#artifact-progress-overlay .modal-body {
+    min-height: 0;
+    overflow: auto;
+    gap: 0.85rem;
+}
+
+#artifact-progress-overlay .modal-header,
+#artifact-progress-overlay .modal-footer {
+    flex-shrink: 0;
+    flex-wrap: wrap;
+}
+
+.artifact-progress-time,
+#artifact-progress-step-time,
+#artifact-progress-timeline time {
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.artifact-progress-time {
+    font-size: 0.85rem;
+}
+
+.artifact-progress-context {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.35rem 0.75rem;
+    overflow-wrap: anywhere;
+}
+
+#artifact-progress-model {
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+}
+
+#artifact-progress-current {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+#artifact-progress-timeline {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    font-size: 0.87rem;
+}
+
+#artifact-progress-timeline li {
+    display: grid;
+    grid-template-columns: 4rem minmax(0, 1fr);
+    gap: 0.5rem;
+    padding: 0.5rem 0;
+    border-top: 1px solid var(--panel-border);
+    overflow-wrap: anywhere;
+}
+
+#asset-generation-status {
+    flex-basis: 100%;
+    overflow-wrap: anywhere;
+}
+
+#asset-generation-status.is-error {
+    color: var(--status-error);
 }
 
 .tool-timeout-footer {
@@ -2968,16 +3059,6 @@ option {
     color: var(--text-secondary);
 }
 
-.recommendation-section-tag {
-    font-size: 0.66rem;
-    padding: 0.15rem 0.5rem;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.06);
-    color: var(--text-secondary);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-}
-
 .recommendation-notes-actions {
     display: flex;
     gap: 0.4rem;
@@ -3052,10 +3133,55 @@ option {
     padding: 0.5rem 0.9rem;
     font-size: 0.82rem;
 }
-#recommendations-list {
+#recommendations-list,
+#recommendations-generation-list {
     max-height: none;
     overflow: visible;
 }
+
+.recommendation-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+}
+
+.recommendation-toolbar .btn {
+    width: auto;
+}
+
+.recommendation-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.recommendation-check input {
+    margin: 0;
+    flex: none;
+    accent-color: var(--accent-primary);
+}
+
+.recommendation-source {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.recommendation-selection-status,
+.recommendation-source {
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+}
+
+.recommendation-custom-actions {
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--panel-border);
+}
+
 .spinning { animation: spin 2s linear infinite; }
 @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
