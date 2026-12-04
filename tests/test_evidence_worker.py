@@ -146,29 +146,6 @@ def test_model_author_failure_classification(monkeypatch, tmp_path, backend_stat
         evidence_worker.propose_candidate("tool", "Review completed", tmp_path, MODEL, LIMITS)
 
 
-def test_claude_author_accepts_one_checked_file(tmp_path, monkeypatch):
-    import claude_generation
-
-    def author(path, prompt, host, key, model, ssl_verify, cancel_check):
-        assert "candidate.json" in prompt and cancel_check() is False
-        assert key == "model-secret"
-        assert "model-secret" not in prompt
-        (Path(path) / "candidate.json").write_text(json.dumps(TOOL))
-        return {"num_turns": 3, "result": "private-cli-output"}
-
-    monkeypatch.setenv("TEST_CAF_MODEL_KEY", "model-secret")
-    model = dict(MODEL, api_key_env="TEST_CAF_MODEL_KEY")
-    monkeypatch.setattr(claude_generation, "run_claude", author)
-    out = tmp_path / "author"
-    candidate = evidence_worker.propose_candidate("tool", "Review progress", out, model, LIMITS, backend="claude_cli")
-    assert candidate == validate_candidate("tool", TOOL)
-    record = "".join(f.read_text() for f in out.iterdir())
-    assert "private-cli-output" not in record and "model-secret" not in record
-
-    def failing_author(*args, **kwargs):
-        raise ValueError("secret provider response")
-
-    monkeypatch.setattr(claude_generation, "run_claude", failing_author)
-    with pytest.raises(RuntimeError, match=r"Claude CLI author failed \(ValueError\)") as exc:
-        evidence_worker.propose_candidate("tool", "Review progress", tmp_path / "failure", model, LIMITS, backend="claude_cli")
-    assert "secret provider response" not in str(exc.value)
+def test_retired_cli_author_is_rejected(tmp_path):
+    with pytest.raises(ValueError, match="generation_backend: model"):
+        evidence_worker.propose_candidate("tool", "Review progress", tmp_path, MODEL, LIMITS, backend="claude_cli")

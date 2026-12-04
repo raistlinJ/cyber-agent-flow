@@ -1,0 +1,7 @@
+{
+  "name": "caf-pi-adapter",
+  "version": "1.0.0",
+  "private": true,
+  "engines": { "node": ">=22.19.0" },
+  "dependencies": { "@earendil-works/pi-ai": "1.8.0" }
+}

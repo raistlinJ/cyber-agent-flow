@@ -12,7 +12,6 @@ import shlex
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 
 from evidence_artifacts import proposal_instructions, validate_candidate
@@ -438,58 +437,7 @@ def propose_candidate(kind, analysis, out, model_config, limits, *, index=1, pre
         if result["status"] != "completed":
             raise RuntimeError(f"Generation {result['status']} in {out}: {result.get('error', '')}")
         return result["proposal"]
-    if backend != "claude_cli":
-        raise ValueError("Unknown artifact author backend")
-    from claude_generation import run_claude
-
-    out = _fresh(out)
-    model = _model(model_config)
-    _json(out / "request.json", dict(job, model=model, backend=backend))
-    prompt = "\n\n".join(m["content"] for m in _proposal_messages(job))
-    prompt += "\n\nUse Edit to create only candidate.json in the current workspace. Write the JSON object to that file."
-    started = time.monotonic()
-
-    def deadline():
-        if time.monotonic() - started >= limits["wall_seconds"]:
-            raise TimeoutError("Claude CLI author exceeded its time budget")
-        return False
-
-    with tempfile.TemporaryDirectory(prefix="caf-evidence-author-") as workspace:
-        try:
-            details = run_claude(
-                workspace,
-                prompt,
-                model["url"],
-                _key(model),
-                model["name"],
-                model["ssl_verify"],
-                cancel_check=deadline,
-            )
-        except TimeoutError:
-            raise TimeoutError("Claude CLI author exceeded its time budget") from None
-        except Exception as exc:
-            # Some native errors include raw provider output. Never persist it in experiment metadata.
-            raise RuntimeError(f"Claude CLI author failed ({type(exc).__name__})") from None
-        file = Path(workspace) / "candidate.json"
-        if (
-            set(Path(workspace).iterdir()) != {file}
-            or file.is_symlink()
-            or not file.is_file()
-            or file.stat().st_size > 64_000
-        ):
-            raise ValueError("Claude CLI must produce one bounded candidate.json")
-        proposal = validate_candidate(kind, _parse_proposal(file.read_text()))
-    _json(
-        out / "result.json",
-        {
-            "status": "completed",
-            "backend": backend,
-            "proposal": proposal,
-            "num_turns": details.get("num_turns"),
-            "elapsed_seconds": time.monotonic() - started,
-        },
-    )
-    return proposal
+    raise ValueError("Unsupported study author backend. Use generation_backend: model.")
 
 
 def _worker(out):

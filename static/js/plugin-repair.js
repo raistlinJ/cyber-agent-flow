@@ -2,7 +2,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const el = id => document.getElementById(`plugin-repair-${id}`);
     const dialog = el('dialog');
     let folder = null;
-    let kind = 'mcp_tool';
+    let kind = 'markdown';
     let context = null;
     let timer = null;
     let pending = false;
@@ -17,7 +17,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const busy = pending || context?.busy || testing;
         el('send').disabled = !context || busy;
         el('test').disabled = !context?.can_test || busy;
-        for (const id of ['input', 'url', 'model', 'key', 'ssl']) el(id).disabled = !context || busy;
+        for (const id of ['input', 'provider', 'url', 'model', 'key', 'ssl']) el(id).disabled = !context || busy;
         const active = context?.turns?.findLast(turn => turn.status === 'running');
         el('cancel').hidden = !active;
         el('cancel').disabled = pending;
@@ -40,13 +40,13 @@ document.addEventListener('DOMContentLoaded', () => {
             for (const turn of context.turns) {
                 const entry = document.createElement('div');
                 entry.className = 'plugin-repair-turn';
-                entry.textContent = `You:\n${turn.user_prompt}\n\nClaude (${turn.status}):\n${turn.response || turn.error || turn.status_detail || ''}`;
+                entry.textContent = `You:\n${turn.user_prompt}\n\nPi (${turn.status}):\n${turn.response || turn.error || turn.status_detail || ''}`;
                 el('history').appendChild(entry);
             }
             el('history').scrollTop = el('history').scrollHeight;
         }
         const latest = context.turns.at(-1);
-        if (context.busy) status(`Claude is updating the artifact. ${checkLabel()} will be available when the prompt completes.`);
+        if (context.busy) status(`Pi is updating the artifact. ${checkLabel()} will be available when the prompt completes.`);
         else if (context.test_report.status === 'running') status('Tests are running…');
         else if (latest?.status === 'failed') status(`Prompt failed: ${latest.error || 'Please try again.'}`);
         else if (latest?.status === 'canceled') status('Prompt canceled. Send another prompt to continue.');
@@ -64,6 +64,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (selected !== folder || currentSession !== session || !dialog.open) return;
             context = data;
             if (initial) {
+                el('provider').value = context.provider || 'openai';
                 el('url').value = context.base_url;
                 el('model').value = context.model || '';
                 el('ssl').checked = context.ssl_verify;
@@ -80,19 +81,17 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    window.openPluginRepair = async (name, artifactKind = 'mcp_tool') => {
+    window.openPluginRepair = async (name, artifactKind = 'markdown') => {
         clearTimeout(timer);
         session += 1;
         folder = name;
         kind = artifactKind;
         el('test').textContent = checkLabel();
-        el('description').textContent = kind === 'mcp_tool'
-            ? 'Continue from the generation prompt and latest test results. Test plans and fixtures stay unchanged.'
-            : 'Continue from the generation prompt and latest validation results. Validate the updated files after your prompt completes.';
+        el('description').textContent = 'Continue from the document and its latest validation results.';
         context = null;
         pending = false;
         historyText = '';
-        el('title').textContent = `Continue with Claude: ${name}`;
+        el('title').textContent = `Continue with Pi: ${name}`;
         el('input').value = '';
         el('key').value = '';
         el('history').replaceChildren();
@@ -130,7 +129,7 @@ document.addEventListener('DOMContentLoaded', () => {
         event.preventDefault();
         if (!context || el('send').disabled || !el('input').value.trim()) return;
         const payload = {
-            prompt: el('input').value, base_url: el('url').value, model: el('model').value,
+            prompt: el('input').value, provider: el('provider').value, base_url: el('url').value, model: el('model').value,
             api_key: el('key').value, ssl_verify: el('ssl').checked,
             revision: context.revision, artifact_sha256: context.artifact_sha256,
         };

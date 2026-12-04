@@ -104,9 +104,9 @@ def settings(path):
     if (
         type(config["version"]) is not int
         or config["version"] != 1
-        or config["generation_backend"] not in ("model", "claude_cli")
+        or config["generation_backend"] != "model"
     ):
-        raise ValueError("Expected version 1 and generation_backend model or claude_cli")
+        raise ValueError("Expected version 1 and generation_backend model")
     if config["selection"] not in ("improve", "ranked"):
         raise ValueError("selection must be improve or ranked")
     counts = config.get("candidates")
@@ -210,7 +210,9 @@ def sources():
     names = (
         "mcp_client.py",
         "session_logger.py",
-        "claude_generation.py",
+        "pi_generation.py",
+        "pi_adapter/generate.mjs",
+        "pi_adapter/package-lock.json",
         "post_run_analysis.py",
         "app.py",
         "artifact_catalog.py",

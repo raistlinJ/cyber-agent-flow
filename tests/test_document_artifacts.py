@@ -5,8 +5,8 @@ import zipfile
 
 import pytest
 
-import claude_generation as generation
-from artifact_catalog import DOCUMENT_KINDS, infer_kind, validate_document_files
+import pi_generation as generation
+from artifact_catalog import infer_kind, validate_document_files
 from artifact_store import document_path, read_document, document_fingerprint, validate_document, validation_report
 from generated_artifacts import publish_artifact
 
@@ -23,41 +23,35 @@ def sample_files(kind, name="security-review"):
     }[kind]
 
 
-@pytest.mark.parametrize("kind", sorted(DOCUMENT_KINDS))
+@pytest.mark.parametrize("kind", sorted(generation.PI_DOCUMENT_KINDS))
 def test_generate_documents_without_container_execution(tmp_path, monkeypatch, kind):
     name = "security-review"
     target = document_path(tmp_path, kind, name, must_exist=False)
-    monkeypatch.setattr(generation, "claude_executable", lambda: "claude")
-    def cli(workspace, prompt, *args, **kwargs):
+    def complete(prompt, *args):
         assert name in prompt
-        for filename, content in sample_files(kind).items():
-            (workspace / filename).write_text(content)
-        return {"response": "Created document"}
-    monkeypatch.setattr(generation, "run_claude", cli)
-    monkeypatch.setattr(generation.TestRun, "execute", lambda *a, **kw: pytest.fail("Documents must not execute"))
-    result = generation.generate_artifact(kind, target, [{"content": "Use the analysis"}], "http://localhost:8080", None, "own-model")
-    assert not result["test_reports"]
+        return sample_files(kind), "Created document"
+    monkeypatch.setattr(generation, "_complete", complete)
+    result = generation.generate_artifact(kind, target, [{"role": "user", "content": "Use the analysis"}], "http://localhost:8080", None, "own-model")
+    assert result["backend"] == "pi"
     assert validate_document(tmp_path, kind, name)["status"] == "passed"
     assert not validation_report(tmp_path, kind, name)["outdated"]
     assert set(read_document(target, kind)) >= set(sample_files(kind))
 
 
-@pytest.mark.parametrize("kind", sorted(DOCUMENT_KINDS))
+@pytest.mark.parametrize("kind", sorted(generation.PI_DOCUMENT_KINDS))
 def test_followup_edits_and_validation_for_each_document_type(tmp_path, monkeypatch, kind):
     name = "security-review"
     target = document_path(tmp_path, kind, name, must_exist=False)
     original = validate_document_files(kind, sample_files(kind), name)
     publish_artifact(str(target), original, single_file=kind == "playbook")
     validate_document(tmp_path, kind, name)
-    def cli(workspace, prompt, *args, **kwargs):
-        assert not kwargs["lock_tests"]
+    def complete(prompt, *args):
+        assert "Document the unknowns" in prompt
         files = sample_files(kind)
         markdown = next(filename for filename in files if filename.endswith(".md"))
         files[markdown] += "\nAdditional evidence was not available.\n"
-        for filename, content in files.items():
-            (workspace / filename).write_text(content)
-        return {"response": "Added the evidence limitation."}
-    monkeypatch.setattr(generation, "run_claude", cli)
+        return files, "Added the evidence limitation."
+    monkeypatch.setattr(generation, "_complete", complete)
     generation.refine_artifact(target, [{"role": "user", "content": "Document the unknowns"}], {}, document_fingerprint(target, kind),
                                "http://localhost:8080", None, "own-model", kind=kind)
     assert validation_report(tmp_path, kind, name)["outdated"]
@@ -105,8 +99,7 @@ def document_app(tmp_path, monkeypatch):
     monkeypatch.setattr(app, "_plugin_generation_targets", set())
     monkeypatch.setattr(app, "_analysis_jobs", {"analysis_original": {"job_id": "analysis_original", "run_id": "run_test",
         "status": "success", "response": "# Analysis\nThe captured logs lack timestamps."}})
-    monkeypatch.setattr(app, "claude_executable", lambda: "claude")
-    monkeypatch.setattr(generation, "claude_executable", lambda: "claude")
+    monkeypatch.setattr(app, "pi_command", lambda: ["node", "generate.mjs"])
     queued = []
     class Thread:
         def __init__(self, target, args=(), **kwargs):
@@ -117,17 +110,18 @@ def document_app(tmp_path, monkeypatch):
     return app, queued
 
 
-@pytest.mark.parametrize("kind", sorted(DOCUMENT_KINDS))
+@pytest.mark.parametrize("kind", sorted(generation.PI_DOCUMENT_KINDS))
 def test_create_from_analysis_preview_export_and_conversation(document_app, monkeypatch, kind):
     app, queued = document_app
     client = app.app.test_client()
-    def cli(workspace, prompt, *args, **kwargs):
-        assert "captured logs lack timestamps" in prompt
-        assert "Include actionable guidance" in prompt
-        for filename, content in sample_files(kind).items():
-            (workspace / filename).write_text(content)
-        return {"response": "Document created"}
-    monkeypatch.setattr(generation, "run_claude", cli)
+    def complete(prompt, *args):
+        if "source_material" in prompt:
+            assert "captured logs lack timestamps" in prompt
+            assert "Include actionable guidance" in prompt
+        else:
+            assert "Keep the same content" in prompt
+        return sample_files(kind), "Document created"
+    monkeypatch.setattr(generation, "_complete", complete)
     started = client.post("/api/scaffolding/generate", json={"run_id": "run_test", "analysis_job_id": "analysis_original",
         "asset_name": "security-review", "kind": kind, "model": "own-model", "instructions": "Include actionable guidance"})
     assert started.status_code == 200
@@ -178,5 +172,7 @@ def test_generation_dialog_contains_all_artifact_choices(document_app):
     app, _ = document_app
     response = app.app.test_client().get("/")
     assert response.status_code == 200
-    for kind in DOCUMENT_KINDS:
-        assert f'value="{kind}"'.encode() in response.data
+    options = response.data.split(b'id="asset-kind-select"', 1)[1].split(b'</select>', 1)[0]
+    for kind in generation.PI_DOCUMENT_KINDS:
+        assert f'value="{kind}"'.encode() in options
+    assert b'value="mcp_tool"' not in options and b'value="skill"' not in options

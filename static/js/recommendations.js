@@ -3,6 +3,7 @@
 
     const $ = (id) => document.getElementById(id);
     const artifactTypes = JSON.parse($('artifact-type-catalog').textContent);
+    const piDocumentKinds = new Set(JSON.parse($('pi-document-kinds').textContent));
     const analysisList = $('recommendations-list');
     const generationList = $('recommendations-generation-list');
     const tabs = [...$('recommendations-tabs').querySelectorAll('[role="tab"]')];
@@ -124,7 +125,7 @@
 
     function renderAssetRow(asset, kind) {
         const { job } = asset;
-        const eligible = generationTrackingReady && !job?.output && job?.status !== 'running';
+        const eligible = piDocumentKinds.has(kind) && generationTrackingReady && !job?.output && job?.status !== 'running';
         return `
             <div class="recommendation-details-top" style="border-top: 1px solid var(--panel-border); padding-top: 0.6rem; margin-top: 0.6rem;">
                 <div class="recommendation-details-main">
@@ -133,6 +134,8 @@
                         <strong>${escapeHtml(asset.name)}</strong>
                     </label>
                     <div class="artifact-tracking-detail">${renderTracking(job)}</div>
+                    ${!piDocumentKinds.has(kind) && !job?.output
+                        ? '<span class="recommendation-hint">Document generation only. Existing tools can be tested in Artifacts.</span>' : ''}
                     <div class="recommendation-detail-row">
                         <strong>Problem:</strong> ${escapeHtml(asset.meta.problem)}
                     </div>
@@ -189,6 +192,9 @@
         });
         const saved = assetsWithJobs?.filter(asset => asset.job?.output).length || 0;
         const running = assetsWithJobs?.filter(asset => asset.job?.status === 'running').length || 0;
+        const remaining = assetsWithJobs?.filter(asset => piDocumentKinds.has(asset.kind)
+            && !asset.job?.output && asset.job?.status !== 'running').length || 0;
+        const unavailable = (assets?.length || 0) - saved - running - remaining;
         const assetSections = assets?.length
             ? Object.entries(splitAssetsByKind(assetsWithJobs))
                 .filter(([, group]) => group.length)
@@ -215,7 +221,7 @@
                     ${assets?.length ? `
                         <div class="recommendation-toolbar">
                             <span class="recommendation-summary-count">${generationTrackingReady
-                                ? `${saved} of ${assets.length} generated · ${running} running · ${assets.length - saved - running} remaining`
+                                ? `${saved} of ${assets.length} generated · ${running} running · ${remaining} remaining${unavailable ? ` · ${unavailable} unavailable` : ''}`
                                 : 'Artifact status unavailable. Use Refresh to try again.'}</span>
                         </div>
                         <div class="recommendation-toolbar">

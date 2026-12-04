@@ -4941,11 +4941,11 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     // ---------------------------------------------------------------
-    // Scaffolding Generation via Claude Code
+    // Artifact generation via Pi
     // ---------------------------------------------------------------
     const assetConfigModal = document.getElementById('asset-config-modal-overlay');
     const artifactTypes = JSON.parse(document.getElementById('artifact-type-catalog').textContent);
-    const assetTerminalModal = document.getElementById('asset-terminal-modal-overlay');
+    const piDocumentKinds = new Set(JSON.parse(document.getElementById('pi-document-kinds').textContent));
     const assetNameInput = document.getElementById('asset-name-input');
     const assetProvider = document.getElementById('asset-provider-select');
     const assetUrl = document.getElementById('asset-url-input');
@@ -4958,8 +4958,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const assetGenerationStatus = document.getElementById('asset-generation-status');
     let _activeAssetConfig = null;
     let assetGenerationPending = false;
-    let _activeAssetTerminalId = null;
-    let _assetTerminalEventSource = null;
 
     function updateAssetGenerateState(error = '') {
         const name = assetNameInput.value.trim();
@@ -4989,14 +4987,19 @@ document.addEventListener('DOMContentLoaded', () => {
         if (assetGenerationPending) return;
         attachModalToViewportRoot(assetConfigModal);
         attachModalToViewportRoot(progressModal);
-        _activeAssetConfig = { assetName, runId, kind: meta.kind || 'mcp_tool', analysisJobId: meta.analysisJobId || null };
+        const kind = meta.kind || 'markdown';
+        if (!piDocumentKinds.has(kind)) {
+            showAlert('Pi supports document artifacts here. Existing MCP tools can be tested under Artifacts.', 'error');
+            return;
+        }
+        _activeAssetConfig = { assetName, runId, kind, analysisJobId: meta.analysisJobId || null };
         document.getElementById('asset-kind-select').value = _activeAssetConfig.kind;
         assetNameInput.value = assetName;
         assetNameInput.readOnly = !meta.analysisJobId;
         document.getElementById('asset-instructions-input').value = '';
 
-        assetProvider.value = ['ollama_direct', 'claude'].includes(providerSelect.value) ? providerSelect.value : 'openai';
-        assetUrl.value = ollamaUrlInput.value || (assetProvider.value === 'ollama_direct' ? 'http://localhost:11434' : 'http://localhost:8080');
+        assetProvider.value = normalizeProvider(providerSelect.value);
+        assetUrl.value = ollamaUrlInput.value || providerDefaultUrl(assetProvider.value);
         assetApiKey.value = apiKeyInput.value || '';
         assetSslVerify.checked = sslVerifyToggle.checked;
         setAssetModel(modelSelect.value, modelSelect.selectedOptions[0]?.textContent);
@@ -5297,12 +5300,10 @@ document.addEventListener('DOMContentLoaded', () => {
                     <span class="plugin-test-status" data-status="${escapeHtml(state)}">${escapeHtml(labels[state] || state)}</span>
                     <button type="button" class="btn btn-secondary btn-compact plugin-run-tests" ${report.status === 'running' ? 'disabled' : ''}>Run Tests</button>
                     <button type="button" class="btn btn-secondary btn-compact plugin-view-tests" ${report.test_id ? '' : 'disabled'}>View Results</button>
-                    <button type="button" class="btn btn-secondary btn-compact plugin-continue">Continue with Claude</button>
                 </div>
                 ${report.message ? `<p class="input-hint">${escapeHtml(report.message)}</p>` : ''}
             `;
             wrapper.querySelector('input').checked = checked.has(entry.folder);
-            wrapper.querySelector('.plugin-continue').addEventListener('click', () => window.openPluginRepair(entry.folder));
             wrapper.querySelector('.plugin-run-tests').addEventListener('click', async event => {
                 event.currentTarget.disabled = true;
                 try {
@@ -5337,10 +5338,6 @@ document.addEventListener('DOMContentLoaded', () => {
                         ].join('\n'))),
                     ];
                     document.getElementById('plugin-test-results-content').textContent = lines.join('\n');
-                    document.getElementById('plugin-results-continue').onclick = () => {
-                        document.getElementById('plugin-test-results-dialog').close();
-                        window.openPluginRepair(entry.folder);
-                    };
                     document.getElementById('plugin-test-results-dialog').showModal();
                 } catch (error) {
                     showAlert(error.message, 'error');
@@ -5404,9 +5401,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     <button type="button" class="btn btn-secondary btn-compact document-preview">Preview</button>
                     <a class="btn btn-secondary btn-compact" href="${base}/download">Download ZIP</a>
                     <button type="button" class="btn btn-secondary btn-compact document-validate">Validate</button>
-                    <button type="button" class="btn btn-secondary btn-compact document-continue">Continue with Claude</button>
+                    ${piDocumentKinds.has(entry.kind) ? '<button type="button" class="btn btn-secondary btn-compact document-continue">Continue with Pi</button>' : ''}
                 </div>${report.message ? `<p class="input-hint">${escapeHtml(report.message)}</p>` : ''}`;
-            row.querySelector('.document-continue').addEventListener('click', () => window.openPluginRepair(entry.name, entry.kind));
+            row.querySelector('.document-continue')?.addEventListener('click', () => window.openPluginRepair(entry.name, entry.kind));
             row.querySelector('.document-validate').addEventListener('click', async event => {
                 event.currentTarget.disabled = true;
                 try {
@@ -5487,97 +5484,6 @@ document.addEventListener('DOMContentLoaded', () => {
             assetGenerationPending = false;
             updateAssetGenerateState(generationError);
         }
-    });
-
-    function openAssetTerminal(termId, assetName) {
-        _activeAssetTerminalId = termId;
-        document.getElementById('asset-terminal-title').innerHTML = `<i class="ph ph-terminal"></i> Claude Code: ${escapeHtml(assetName)}`;
-
-        const viewer = document.getElementById('asset-terminal-viewer');
-        viewer.innerHTML = '<div class="log-entry log-status">Connecting to Claude Code...</div>';
-
-        const input = document.getElementById('asset-terminal-input');
-        input.value = '';
-        input.disabled = true;
-
-        assetTerminalModal.style.display = 'flex';
-
-        if (_assetTerminalEventSource) {
-            _assetTerminalEventSource.close();
-        }
-
-        _assetTerminalEventSource = new EventSource(`/api/terminal/${termId}/stream`);
-
-        _assetTerminalEventSource.onmessage = (e) => {
-            try {
-                const data = JSON.parse(e.data);
-                if (data.type === 'output') {
-                    const el = document.createElement('div');
-                    el.className = 'log-entry log-tool-result';
-                    // We preserve whitespace with log-pre class or pre tags
-                    el.innerHTML = `<pre class="log-pre" style="margin:0; padding:0; background:none; border:none; white-space: pre-wrap;">${escapeHtml(data.data)}</pre>`;
-                    viewer.appendChild(el);
-                    viewer.scrollTop = viewer.scrollHeight;
-
-                    if (input.disabled) {
-                        input.disabled = false;
-                        input.focus();
-                    }
-                } else if (data.type === 'close') {
-                    const el = document.createElement('div');
-                    el.className = 'log-entry log-status';
-                    el.textContent = 'Session closed.';
-                    viewer.appendChild(el);
-                    viewer.scrollTop = viewer.scrollHeight;
-                    input.disabled = true;
-                    _assetTerminalEventSource.close();
-                }
-            } catch (err) {
-                console.error("Error parsing terminal SSE", err);
-            }
-        };
-
-        _assetTerminalEventSource.onerror = (err) => {
-            console.error("Terminal SSE Error", err);
-            _assetTerminalEventSource.close();
-        };
-    }
-
-    document.getElementById('asset-terminal-input').addEventListener('keydown', async (e) => {
-        if (e.key === 'Enter') {
-            e.preventDefault();
-            const inputEl = e.target;
-            const text = inputEl.value;
-            inputEl.value = '';
-
-            const viewer = document.getElementById('asset-terminal-viewer');
-            const el = document.createElement('div');
-            el.className = 'log-entry log-user-input';
-            el.innerHTML = `<span class="isess-prompt-indicator">></span> ${escapeHtml(text)}`;
-            viewer.appendChild(el);
-            viewer.scrollTop = viewer.scrollHeight;
-
-            if (_activeAssetTerminalId) {
-                try {
-                    await fetch(`/api/terminal/${_activeAssetTerminalId}/input`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ input: text + '\n' })
-                    });
-                } catch (err) {
-                    console.error("Failed to send terminal input", err);
-                }
-            }
-        }
-    });
-
-    document.getElementById('close-asset-terminal-btn').addEventListener('click', () => {
-        assetTerminalModal.style.display = 'none';
-        if (_assetTerminalEventSource) {
-            _assetTerminalEventSource.close();
-            _assetTerminalEventSource = null;
-        }
-        // Could also send a terminate request to the backend here, but we will rely on standard terminal closure.
     });
 
     if (typeof Sortable !== 'undefined' && chatTabBar) {

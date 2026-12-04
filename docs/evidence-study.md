@@ -28,7 +28,7 @@ A new run needs a new output directory. To continue a matching run, add `--resum
 | `candidates.playbook`, `candidates.skill` | Number of Markdown playbooks or agent skills to propose from the baseline evidence. Accepted documents supply guidance in fresh sessions. |
 | `candidates.tool` | Number of tools to propose. A tool extracts distinct flag strings or matches input lines against a literal keyword. CAF runs functional fixtures before exposing it to the participant. |
 | `candidates.lora_suggestion` | Number of written suggestions for training data, objectives and held-out evaluation. These are advisory documents. Model training is a separate step. |
-| `model`, `analysis_model`, `generator_model`, `generation_backend` | Set the participant model and optionally separate analysis and authoring models. Select `model` for model-based authoring or `claude_cli` for [CAF’s Claude CLI generation backend](claude-generation.md). |
+| `model`, `analysis_model`, `generator_model`, `generation_backend` | Set the participant model and optionally separate analysis and authoring models. Use `generation_backend: model` for the study authoring path. |
 | `repetitions`, `seed`, `limits` | Set sessions per condition, the randomized candidate evaluation order, and the turn, time, context and tool budgets. |
 | `generation_wall_seconds` | Optional positive integer time budget per artifact proposal. Defaults to the trial wall time. Participant and analyst budgets are configured under `limits`. |
 | `keep_top`, `selection` | Set the maximum number of candidates to enable together in the confirmation sessions and the eligibility rule described below. |

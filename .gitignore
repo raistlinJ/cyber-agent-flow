@@ -68,3 +68,5 @@ eval-inputs/
 
 # Local tool configuration; shipped defaults live in kali_tools.default.json
 /kali_tools.json
+/pi_adapter/node_modules/
+/pi_adapter/bin/

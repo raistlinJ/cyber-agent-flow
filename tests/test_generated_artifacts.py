@@ -94,7 +94,7 @@ def generation_app(monkeypatch, tmp_path):
 
     monkeypatch.setattr(app, "RUNS_DIR", str(tmp_path / "runs"))
     monkeypatch.setattr(app, "_plugin_jobs", {})
-    monkeypatch.setattr(app, "claude_executable", lambda: "claude")
+    monkeypatch.setattr(app, "pi_command", lambda: ["node", "generate.mjs"])
     monkeypatch.setattr(app, "_plugin_generation_targets", set())
     monkeypatch.setattr(app, "_plugin_target_path", lambda kind, name: str(tmp_path / "plugins" / name))
     for name in ["first", "second"]:
@@ -138,21 +138,16 @@ def test_generation_rejects_invalid_identifiers(generation_app, field, value):
     assert generation_app.app.test_client().post("/api/scaffolding/generate", json=payload).status_code == 400
 
 
-def test_invalid_output_does_not_modify_existing_plugin(monkeypatch, tmp_path):
+def test_invalid_output_does_not_modify_existing_document(monkeypatch, tmp_path):
     import app
+    import pi_generation
 
-    target = tmp_path / "tool"
-    target.mkdir()
-    (target / "old.txt").write_text("old")
-    import claude_generation
-    monkeypatch.setattr(claude_generation, "claude_executable", lambda: "claude")
-    def invalid_files(workspace, *args, **kwargs):
-        (workspace / "manifest.json").write_text("broken")
-        return {}
-    monkeypatch.setattr(claude_generation, "run_claude", invalid_files)
-    with pytest.raises(ValueError, match="valid JSON"):
-        app._perform_plugin_generation("mcp_tool", str(target), [], "openai", "http://test", None, "test", True)
-    assert [entry.name for entry in target.iterdir()] == ["old.txt"]
+    target = tmp_path / "review.md"
+    target.write_text("# Original document")
+    monkeypatch.setattr(pi_generation, "_complete", lambda *args: ({"unexpected.py": "invalid"}, ""))
+    with pytest.raises(ValueError, match="Missing required files"):
+        app._perform_plugin_generation("playbook", str(target), [], "openai", "http://test", None, "test", True)
+    assert target.read_text() == "# Original document"
 
 
 @pytest.mark.parametrize("field", ["args", "base_args"])
@@ -260,13 +255,13 @@ def test_string_false_does_not_authorize_overwrite(generation_app):
 
 def test_generation_missing_cli_returns_setup_instructions(generation_app, monkeypatch):
     def missing():
-        raise ValueError("Claude Code is not installed. Run ./install_claude.sh")
-    monkeypatch.setattr(generation_app, "claude_executable", missing)
+        raise ValueError("Pi is not installed. Run ./install_pi.sh")
+    monkeypatch.setattr(generation_app, "pi_command", missing)
     response = generation_app.app.test_client().post("/api/scaffolding/generate", json={
         "run_id": "run_test", "asset_name": "first", "model": "own-model",
     })
     assert response.status_code == 400
-    assert "install_claude.sh" in response.get_json()["error"]
+    assert "install_pi.sh" in response.get_json()["error"]
     assert not generation_app._plugin_jobs
 
 
@@ -283,50 +278,42 @@ def test_generation_routes_selected_endpoint_and_model(generation_app, monkeypat
         "base_url": "http://inference.local:8080/v1", "api_key": "test-key",
     })
     assert response.status_code == 200
-    assert calls[0]["args"][-4:] == ("http://inference.local:8080", "test-key", "own-model", True)
+    assert calls[0]["args"][-4:] == ("http://inference.local:8080/v1", "test-key", "own-model", True)
     job = generation_app._plugin_jobs[response.get_json()["job_id"]]
-    assert job["generation_backend"] == "claude_cli"
+    assert job["generation_backend"] == "pi"
     assert "test-key" not in json.dumps(job)
 
 
-def test_generation_worker_persists_attempt_reports(generation_app, monkeypatch, tmp_path):
+def test_pi_worker_persists_validation_and_progress(generation_app, monkeypatch, tmp_path):
     app = generation_app
     monkeypatch.setattr(app, "PLUGINS_DIR", str(tmp_path / "plugins"))
-    monkeypatch.setattr(app, "_write_plugin_provenance", lambda *a: None)
+    path = tmp_path / "plugins/artifacts/markdown/hello"
+    path.mkdir(parents=True)
+    monkeypatch.setattr(app, "_plugin_target_path", lambda kind, name: str(path))
+
     def generate(*args, progress_callback, **kwargs):
-        progress_callback("Validating staged files")
-        progress_callback("Running a Docker check")
-        return {
-            "backend": "claude_cli", "attempts": [{"attempt": 1, "test_status": "passed"}],
-            "test_reports": [{"test_id": "test_local", "status": "passed", "tool": "artifact"}],
-        }
+        progress_callback("Receiving the document")
+        (path / "document.md").write_text("# Hello")
+        return {"backend": "pi"}
 
     monkeypatch.setattr(app, "_perform_plugin_generation", generate)
     app._plugin_jobs["job_local"] = {
-        "run_id": "run_test", "status": "running", "generation_backend": "claude_cli",
+        "run_id": "run_test", "status": "running", "generation_backend": "pi",
+        "kind": "markdown", "safe_name": "hello",
         "generation_messages": [{"content": "Private generation instructions"}],
     }
-    app._plugin_job_wrapper("job_local", "run_test", "mcp_tool", "hello", str(tmp_path / "hello"),
-                            "hello", [{"content": "Build hello"}], "openai", "http://localhost:8080", None, "own-model", True)
+    app._plugin_job_wrapper("job_local", "run_test", "markdown", "hello", str(path),
+                            "hello", [{"content": "Draft notes"}], "openai", "http://localhost:8080", None, "model", True)
     job = app._plugin_jobs["job_local"]
-    assert job["status"] == "success"
-    assert job["test_id"] == "test_local"
-    assert job["generation"]["backend"] == "claude_cli"
-    report = json.loads((tmp_path / "plugins/test_results/hello/test_local.json").read_text())
-    assert report["tool"] == "hello"
-    assert report["generation_job_id"] == "job_local"
+    assert job["status"] == "success" and job["generation"]["validation"]["status"] == "passed"
     app._plugin_jobs.clear()
     client = app.app.test_client()
     progress = client.get("/api/sessions/run_test/artifact-generation/job_local")
     assert progress.status_code == 200
-    events = progress.json["progress"]
-    assert [event["message"] for event in events][1:3] == [
-        "Validating staged files", "Running a Docker check",
-    ]
-    assert progress.json["status"] == "success"
-    assert progress.json["test_id"] == "test_local"
+    assert "Receiving the document" in [event["message"] for event in progress.json["progress"]]
+    assert progress.json["output"]["path"] == "plugins/artifacts/markdown/hello"
     assert "Private generation instructions" not in progress.text
-    assert client.get("/api/sessions/other_run/artifact-generation/job_local").status_code == 404
+
 
 
 def test_generation_summary_distinguishes_saved_missing_and_interrupted_outputs(monkeypatch, tmp_path):

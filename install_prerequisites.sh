@@ -1,6 +1,6 @@
 #!/bin/bash
 # install_prerequisites.sh
-# Installs CyberAgentFlow system/Python dependencies and the native Claude Code CLI
+# Installs CyberAgentFlow system/Python dependencies and the Pi adapter
 # Supports Kali Linux 2025.x and 2026.x
 
 set -e
@@ -75,17 +75,12 @@ else
     echo "[prerequisites]   - xprop (for window class detection)"
     echo "[prerequisites]   - python3-psutil (for process information)"
     echo "[prerequisites]   - python3-venv (for Python virtual environments)"
-    echo "[prerequisites]   - curl and ca-certificates (for installing Claude Code)"
+    echo "[prerequisites]   - Node.js 22.19+ and npm (for Pi document generation)"
 fi
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
-echo "[prerequisites] Installing/verifying native Claude Code..."
-# sudo installations must put the CLI in the account that will run the WebUI.
-if [ "$EUID" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
-    sudo -H -u "$SUDO_USER" bash "$PROJECT_DIR/install_claude.sh"
-else
-    bash "$PROJECT_DIR/install_claude.sh"
-fi
+echo "[prerequisites] Installing Pi..."
+bash "$PROJECT_DIR/install_pi.sh"
 
 echo "[prerequisites] Setting up Python virtual environment and installing dependencies..."
 if [ ! -d "$PROJECT_DIR/venv" ]; then

@@ -18,11 +18,12 @@ import tempfile
 from datetime import datetime, timezone
 from timestamp_utils import now_timestamp
 from durable_event_store import DurableEventStore
-from gen_tool_tests import TestRun, TestBusyError, latest_report, write_report, tool_path, fingerprint
-from claude_generation import generate_artifact, refine_artifact, claude_executable, normalize_endpoint, GenerationCancelled
+from gen_tool_tests import TestRun, TestBusyError, latest_report, tool_path, fingerprint
+from pi_generation import (GenerationCancelled, PI_DOCUMENT_KINDS, generate_artifact, normalize_endpoint,
+                           pi_command, refine_artifact, require_document_kind)
 from pathlib import Path
 from tool_config import session_tools_path, validate_tools
-from artifact_catalog import ARTIFACT_TYPES, DOCUMENT_KINDS, infer_kind, document_instructions
+from artifact_catalog import ARTIFACT_TYPES, DOCUMENT_KINDS, infer_kind
 from artifact_store import document_path, read_document, document_fingerprint, validate_document, validation_report, list_documents
 from gen_tool_test_runtime import cleanup_resources, RuntimeBusyError
 
@@ -1786,7 +1787,8 @@ def _session_network_policy(policy):
 @app.route('/')
 def index():
     return render_template('index.html', static_asset_version=_static_asset_version(),
-                           cli_defaults=_web_cli_defaults(), artifact_types=ARTIFACT_TYPES)
+                           cli_defaults=_web_cli_defaults(), artifact_types=ARTIFACT_TYPES,
+                           pi_document_kinds=sorted(PI_DOCUMENT_KINDS))
 
 
 @app.route('/api/config/cli-defaults')
@@ -2520,6 +2522,7 @@ def _plugin_conversation(name, kind="mcp_tool"):
             "kind": kind, "check_label": "Test" if kind == "mcp_tool" else "Validate",
             "artifact_sha256": fingerprint(target) if kind == "mcp_tool" else document_fingerprint(target, kind), "revision": latest["job_id"],
             "base_url": latest.get("base_url") or root.get("base_url") or "http://localhost:8080",
+            "provider": latest.get("provider") or root.get("provider") or "openai",
             "model": latest.get("model") or root.get("model"), "ssl_verify": latest.get("ssl_verify", True),
             "can_test": bool(turns and turns[-1].get("status") == "success" and not busy and report.get("status") != "running")}
 
@@ -2530,7 +2533,8 @@ def _plugin_refine_worker(record, messages, report, api_key):
     target = _plugin_target_path(kind, name)
     try:
         result = refine_artifact(target, messages, report, record["artifact_sha256"], record["base_url"], api_key,
-                                 record["model"], record["ssl_verify"], cancel_check=lambda: _plugin_job_is_cancelled(job_id), kind=kind)
+                                 record["model"], record["ssl_verify"], cancel_check=lambda: _plugin_job_is_cancelled(job_id),
+                                 kind=kind, provider=record["provider"])
         _update_plugin_job_state(run_id, job_id, status="success", status_detail="Prompt complete. Ready to check.",
                                  generation=result, response=result.get("response", "Files updated. Ready to test."), end_time=now_timestamp())
     except GenerationCancelled:
@@ -2549,6 +2553,7 @@ def _plugin_refine_worker(record, messages, report, api_key):
 @app.route('/api/artifacts/<kind>/<name>/conversation', methods=['GET', 'POST'])
 def plugin_conversation(name, kind="mcp_tool"):
     try:
+        require_document_kind(kind)
         context = _plugin_conversation(name, kind)
         if request.method == 'GET':
             return jsonify(context)
@@ -2565,8 +2570,9 @@ def plugin_conversation(name, kind="mcp_tool"):
             return jsonify({"error": "The artifact or conversation changed. Reopen it before sending another prompt."}), 409
         if context["busy"] or context["test_report"].get("status") == "running":
             return jsonify({"error": "Wait for the active prompt or test run to finish."}), 409
-        claude_executable()
-        host = normalize_endpoint(data.get("base_url") or context["base_url"])
+        pi_command()
+        provider = _normalize_llm_provider(data.get("provider") or context["provider"])
+        host = normalize_endpoint(data.get("base_url") or context["base_url"], provider)
         api_key = _extract_optional_api_key(data)
         messages = list(context["original_messages"])
         for turn in context["turns"]:
@@ -2577,10 +2583,10 @@ def plugin_conversation(name, kind="mcp_tool"):
         job_id = f"plugin_job_{uuid.uuid4().hex}"
         record = {"job_id": job_id, "root_job_id": context["root_job_id"], "run_id": context["run_id"],
                   "asset_name": context["asset_name"], "safe_name": name, "kind": kind, "mode": "interactive",
-                  "generation_backend": "claude_cli", "model": model.strip(), "base_url": host,
+                  "generation_backend": "pi", "provider": provider, "model": model.strip(), "base_url": host,
                   "ssl_verify": _normalize_ssl_verify(data.get("ssl_verify", context["ssl_verify"])),
                   "user_prompt": prompt.strip(), "artifact_sha256": context["artifact_sha256"],
-                  "status": "running", "status_detail": "Claude is updating the artifact…", "start_time": datetime.now().isoformat()}
+                  "status": "running", "status_detail": "Pi is updating the document…", "start_time": datetime.now().isoformat()}
         target = os.path.abspath(_plugin_target_path(kind, name))
         with _plugin_jobs_lock:
             if target in _plugin_generation_targets or (kind == "mcp_tool" and latest_report(PLUGINS_DIR, name).get("status") == "running"):
@@ -2607,7 +2613,7 @@ def plugin_conversation(name, kind="mcp_tool"):
 #---------------------------------------------------------------------------Review here
 @app.route('/api/plugins/jobs/<job_id>/cancel', methods=['POST'])
 def cancel_plugin_job(job_id):
-    """Cancel generation; the worker terminates Claude Code and active tests."""
+    """Cancel generation; the worker stops the model request."""
     _validate_filename(job_id)
 
     with _plugin_jobs_lock:
@@ -2634,7 +2640,7 @@ def cancel_plugin_job(job_id):
     canceled_record = _mark_plugin_job_cancelled(
         str(run_id),
         job_id,
-        "Canceled by user; stopping Claude Code and active tests",
+        "Canceled by user; stopping the model request",
         base_record=record,
     )
     if canceled_record.get("status") != "canceled":
@@ -2723,7 +2729,7 @@ def artifact_generation_progress(run_id, job_id):
                 record = json.load(handle)
         except FileNotFoundError:
             abort(404, description="Generation job not found.")
-    if record.get("run_id") != run_id or record.get("generation_backend") != "claude_cli":
+    if record.get("run_id") != run_id or record.get("generation_backend") not in {"pi", "claude_cli"}:
         abort(404, description="Generation job not found.")
     fields = ("status", "status_detail", "error", "progress", "test_id")
     result = {field: record.get(field) for field in fields}
@@ -2735,9 +2741,9 @@ def artifact_generation_progress(run_id, job_id):
 
 
 def _perform_plugin_generation(plugin_kind, target_path, messages, provider, host, api_key, model, ssl_verify, cancel_check=None, progress_callback=None):
-    """Use Claude Code with the selected model's Anthropic-compatible endpoint."""
+    """Use Pi with the configured provider and model."""
     return generate_artifact(plugin_kind, target_path, messages, host, api_key, model, ssl_verify,
-                             cancel_check=cancel_check, progress_callback=progress_callback)
+                             cancel_check=cancel_check, progress_callback=progress_callback, provider=provider)
 
 
 def _plugin_job_wrapper(job_id, run_id, plugin_kind, safe_name, target_path, asset_name, messages, provider, host, api_key, model, ssl_verify):
@@ -2760,27 +2766,11 @@ def _plugin_job_wrapper(job_id, run_id, plugin_kind, safe_name, target_path, ass
             return
         progress("Saving artifact provenance and check results")
         _write_plugin_provenance(plugin_kind, safe_name, run_id, asset_name, messages[-1]['content'])
-        reports = generation.pop("test_reports", [])
-        for report in reports:
-            report.update(tool=safe_name, generation_job_id=job_id)
-            write_report(Path(PLUGINS_DIR) / "test_results" / safe_name / (report["test_id"] + ".json"), report)
-        detail = "Generation completed."
-        if reports:
-            detail += f" Tests: {reports[-1]['status']}."
-        if plugin_kind in DOCUMENT_KINDS:
-            validation = validate_document(PLUGINS_DIR, plugin_kind, safe_name)
-            generation["validation"] = validation
-            detail += f" Validation: {validation['status']}."
+        validation = validate_document(PLUGINS_DIR, plugin_kind, safe_name)
+        generation["validation"] = validation
+        detail = f"Generation completed. Validation: {validation['status']}."
         _update_plugin_job_state(run_id, job_id, status="success", status_detail=detail, generation=generation,
-                                 test_id=reports[-1]["test_id"] if reports else None, end_time=datetime.now().isoformat(),
-                                 record_progress=True)
-        if plugin_kind == 'mcp_tool' and not reports and not _cancelled():
-            try:
-                report = _start_plugin_tests(safe_name, "generation")
-                _update_plugin_job_state(run_id, job_id, test_id=report["test_id"])
-            except Exception as test_error:
-                # Generation succeeded; a test infrastructure failure must not hide the artifact.
-                _update_plugin_job_state(run_id, job_id, test_error=_safe_client_error(test_error, 'Unable to start tests.'))
+                                 end_time=datetime.now().isoformat(), record_progress=True)
     except (PluginJobCancelled, GenerationCancelled):
         app.logger.info('Plugin job canceled job_id=%s', job_id)
     except Exception as exc:
@@ -2796,7 +2786,7 @@ def _plugin_job_wrapper(job_id, run_id, plugin_kind, safe_name, target_path, ass
 
 @app.route('/api/scaffolding/generate', methods=['POST'])
 def generate_scaffolding():
-    """Generate files with Claude Code, validate them, and run container tests."""
+    """Generate and validate a document through Pi."""
     data = request.json or {}
     run_id = data.get("run_id")
     asset_name = data.get("asset_name")
@@ -2820,12 +2810,6 @@ def generate_scaffolding():
         return jsonify({"success": False, "error": "No model selected."}), 400
     _validate_run_id(run_id)
     _validate_filename(asset_name)
-    try:
-        claude_executable()
-        host = normalize_endpoint(base_url or ('http://localhost:11434' if provider == 'ollama_direct' else 'http://localhost:8080'))
-    except ValueError as exc:
-        return jsonify({"success": False, "error": str(exc)}), 400
-
     if source_analysis_job:
         _validate_filename(source_analysis_job)
         with _analysis_lock:
@@ -2858,11 +2842,16 @@ def generate_scaffolding():
     # Determine plugin kind + collision-checked target path in plugins/
     try:
         plugin_kind = _infer_plugin_kind(kind_override, prompt_content)
+        require_document_kind(plugin_kind)
+        pi_command()
+        default_host = {
+            "ollama_direct": "http://localhost:11434",
+            "claude": "https://api.anthropic.com",
+        }.get(provider, "http://localhost:8080")
+        host = normalize_endpoint(base_url or default_host, provider)
     except ValueError as exc:
         return jsonify({"success": False, "error": str(exc)}), 400
     safe_name = _slugify_plugin_name(asset_name)
-    if plugin_kind == "skill":
-        safe_name = re.sub(r"[^a-z0-9]+", "-", asset_name.lower()).strip("-")[:64].rstrip("-") or "generated-skill"
     target_path = _plugin_target_path(plugin_kind, safe_name)
 
     if os.path.exists(target_path) and not overwrite:
@@ -2874,38 +2863,8 @@ def generate_scaffolding():
             "error": f"A plugin named '{safe_name}' already exists at that location. Confirm overwrite or choose a different name.",
         }), 409
 
-    if plugin_kind in DOCUMENT_KINDS:
-        format_instructions = "\n\n" + document_instructions(plugin_kind, safe_name)
-    else:
-        format_instructions = (
-            "\n\nCreate the actual artifact files using your file tools in the current workspace. "
-            "You must include exactly one manifest.json file using this schema: "
-            '{"name": "<tool_name>", "description": "<what it does and how to use it>", '
-            '"command": "<interpreter or binary, e.g. python3>", "base_args": ["<relative script path>"], '
-            '"allow_args": true}. Use an interpreter command for scripts and include the implementation referenced by "base_args" as its own '
-            "file too. Do not return Markdown file blocks; write files to disk."
-            "\nAlso include tests/suite.json and any tests/fixtures/ files needed for functional checks. "
-            "The test runner uses a trusted Python 3.12 slim container with the Python standard library, "
-            "no external network, a read-only artifact at /artifact, and a writable temporary working directory. "
-            "Choose template python-files for fixture-based tests, or python-http for a local HTTP fixture server. "
-            "Do not generate Dockerfiles, install dependencies, or reference real targets/credentials. "
-            "Include a smoke case, a useful known-input/expected-output case, and an invalid-input case. "
-            "Every case must assert output, not just exit status. Use this test schema:\n"
-            '{"version":1,"template":"python-files","cases":[{"name":"known input",'
-            '"args":["{artifact}/tests/fixtures/sample.txt"],"exit_code":0,'
-            '"stdout_contains":["expected result"],"timeout_seconds":10}]}\n'
-            "Cases can use stderr_contains or stdout_json (exact JSON equality) instead of stdout_contains. "
-            "For python-http add http_routes, for example "
-            '{"/health":{"status":200,"body":"ok"}}, and use {target_url}/health in case args. '
-            "Limits: 1–12 cases, timeout_seconds 1–20 each. Derive expectations from the asset requirements."
-        )
-
-    system_prompt = (
-        "You are a senior tooling engineer generating a reusable asset for an AI-assisted penetration "
-        "testing framework, based on a recommendation from a prior analysis of a real engagement. "
-        "Produce complete, working output — not a plan, not pseudocode."
-    )
-    user_prompt = prompt_content + format_instructions
+    system_prompt = "Write a defensive document in the requested format."
+    user_prompt = prompt_content
 
     job_id = f"plugin_job_{uuid.uuid4().hex}"
     start_time = datetime.now().isoformat()
@@ -2918,13 +2877,13 @@ def generate_scaffolding():
         "safe_name": safe_name,
         "target_path": os.path.relpath(target_path, os.path.dirname(os.path.abspath(__file__))),
         "provider": provider,
-        "generation_backend": "claude_cli",
+        "generation_backend": "pi",
         "base_url": host,
         "ssl_verify": ssl_verify,
         "generation_messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
         "model": model,
         "status": "running",
-        "status_detail": f"Starting Claude Code with {model}",
+        "status_detail": f"Starting Pi with {model}",
         "progress": [{"time": datetime.now(timezone.utc).isoformat(), "message": "Generation request accepted"}],
         "start_time": start_time,
         "last_update_time": start_time,

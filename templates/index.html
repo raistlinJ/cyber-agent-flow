@@ -1992,7 +1992,7 @@
                         <div class="input-group">
                             <label for="asset-kind-select">Artifact type</label>
                             <select id="asset-kind-select">
-                                {% for kind, spec in artifact_types.items() %}<option value="{{ kind }}">{{ spec.label }}</option>{% endfor %}
+                                {% for kind, spec in artifact_types.items() if kind in pi_document_kinds %}<option value="{{ kind }}">{{ spec.label }}</option>{% endfor %}
                             </select>
                             <span id="asset-kind-hint" class="input-hint"></span>
                         </div>
@@ -2009,13 +2009,14 @@
                             <div class="select-wrapper">
                                 <i class="ph ph-stack icon-left"></i>
                                 <select id="asset-provider-select">
-                                    <option value="openai" selected>llama.cpp / Anthropic-compatible gateway</option>
+                                    <option value="openai" selected>OpenAI-compatible API</option>
+                                    <option value="litellm">LiteLLM</option>
                                     <option value="ollama_direct">Ollama</option>
                                     <option value="claude">Anthropic API</option>
                                 </select>
                                 <i class="ph ph-caret-down icon-right"></i>
                             </div>
-                            <span class="input-hint">Claude Code creates the files using your selected model. The endpoint must support the Anthropic Messages API; recent llama-server builds do.</span>
+                            <span class="input-hint">Pi writes document content using the selected provider and model. CAF validates the files before saving.</span>
                         </div>
                         <div class="input-group">
                             <label for="asset-url-input">Instance URL</label>
@@ -2062,24 +2063,7 @@
                 </div>
             </div>
 
-            <!-- Asset Terminal Modal -->
-            <div id="asset-terminal-modal-overlay" class="modal-overlay" style="display: none; z-index: 9999;">
-                <div class="annotation-modal" style="max-width: 900px; width: 95%; height: 80vh; display: flex; flex-direction: column;">
-                    <div class="modal-header" style="flex-shrink: 0;">
-                        <h3 id="asset-terminal-title"><i class="ph ph-terminal"></i> Claude Code Interactive Session</h3>
-                        <button id="close-asset-terminal-btn" class="watcher-close-btn" aria-label="Close" style="background: none; border: none; font-size: 1.2rem; cursor: pointer; color: var(--text-muted);">✕</button>
-                    </div>
-                    <div class="modal-body" style="flex: 1; padding: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--panel-bg);">
-                        <div class="isess-log-viewer" id="asset-terminal-viewer" style="flex: 1; height: 100%;">
-                            <div class="log-entry log-status">Initializing PTY session...</div>
-                        </div>
-                        <div class="isess-input-row" id="asset-terminal-input-row" style="flex-shrink: 0; background: var(--bg-dark);">
-                            <span class="isess-prompt-indicator">></span>
-                            <input type="text" class="isess-input" id="asset-terminal-input" placeholder="Type a command and press Enter (or Ctrl+C to interrupt)..." disabled>
-                        </div>
-                    </div>
-                </div>
-            </div>
+
 </body>
 
     <script src="{{ url_for('static', filename='js/keylogger.js', v=static_asset_version) }}"></script>
@@ -2087,17 +2071,20 @@
         <form method="dialog"><button class="btn btn-secondary" style="float:right;">Close</button></form>
         <h3 id="plugin-test-results-title">Test Results</h3>
         <pre id="plugin-test-results-content"></pre>
-        <button type="button" id="plugin-results-continue" class="btn btn-primary">Continue with Claude</button>
     </dialog>
     <dialog id="plugin-repair-dialog" class="plugin-test-dialog plugin-repair-dialog">
         <form method="dialog"><button class="btn btn-secondary" style="float:right;">Close</button></form>
-        <h3 id="plugin-repair-title">Continue with Claude</h3>
+        <h3 id="plugin-repair-title">Continue with Pi</h3>
         <p id="plugin-repair-description" class="input-hint">Continue from the generation prompt and latest results.</p>
         <details><summary>Original generation prompt</summary><pre id="plugin-repair-original"></pre></details>
         <details><summary>Latest checks</summary><pre id="plugin-repair-results"></pre></details>
         <div id="plugin-repair-history" role="log" aria-label="Artifact conversation" aria-live="polite"></div>
         <form id="plugin-repair-form">
             <div class="plugin-repair-settings">
+                <label>Provider<select id="plugin-repair-provider">
+                    <option value="openai">OpenAI-compatible API</option><option value="litellm">LiteLLM</option>
+                    <option value="ollama_direct">Ollama</option><option value="claude">Anthropic API</option>
+                </select></label>
                 <label>Inference URL<input id="plugin-repair-url" type="url" required placeholder="http://localhost:8080"></label>
                 <label>Model<input id="plugin-repair-model" required></label>
                 <label>API key<input id="plugin-repair-key" type="password" autocomplete="off" placeholder="Optional"></label>
@@ -2120,6 +2107,7 @@
         <label for="generated-document-files">File</label><select id="generated-document-files"></select>
         <pre id="generated-document-content"></pre>
     </dialog>
+    <script id="pi-document-kinds" type="application/json">{{ pi_document_kinds | tojson }}</script>
     <script id="artifact-type-catalog" type="application/json">{{ artifact_types | tojson }}</script>
     <script src="{{ url_for('static', filename='vendor/marked/marked.umd.js', v=static_asset_version) }}"></script>
     <script src="{{ url_for('static', filename='js/analysis-markdown.js', v=static_asset_version) }}"></script>

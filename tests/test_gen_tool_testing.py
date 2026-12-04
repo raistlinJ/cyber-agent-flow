@@ -116,23 +116,6 @@ def test_api_start_and_read_results(plugin, monkeypatch):
     assert plugins["mcp_tools"][0]["test_report"]["status"] == "blocked"
 
 
-def test_generation_starts_tests_without_changing_generation_success(monkeypatch, tmp_path):
-    import app
-    monkeypatch.setattr(app, "RUNS_DIR", str(tmp_path))
-    monkeypatch.setattr(app, "_plugin_jobs", {})
-    monkeypatch.setattr(app, "_perform_plugin_generation", lambda *a, **k: None)
-    monkeypatch.setattr(app, "_write_plugin_provenance", lambda *a, **k: None)
-    started = []
-    def start(name, trigger):
-        started.append((name, trigger))
-        return {"test_id": "test123"}
-    monkeypatch.setattr(app, "_start_plugin_tests", start)
-    app._plugin_job_wrapper("job1", "run1", "mcp_tool", "probe", str(tmp_path / "probe"), "Probe", [{"content": "prompt"}], "openai", "http://test", None, "test", True)
-    assert started == [("probe", "generation")]
-    assert app._plugin_jobs["job1"]["status"] == "success"
-    assert app._plugin_jobs["job1"]["test_id"] == "test123"
-
-
 @pytest.mark.skipif(os.environ.get("CAF_TEST_DOCKER") != "1", reason="Set CAF_TEST_DOCKER=1 after building the test image")
 def test_real_container_http_fixture_and_failure_paths(plugin):
     root, target = plugin

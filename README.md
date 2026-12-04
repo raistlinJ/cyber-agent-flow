@@ -148,9 +148,7 @@ Run the setup script (installs system packages and sets up the Python virtualenv
 sudo ./install_prerequisites.sh
 ```
 
-On supported Linux distributions, this installs `xdotool`, `x11-utils`, curl, the native Claude Code CLI, and all Python dependencies from `requirements.txt` into a local `venv/`. Claude Code is installed for the invoking user, including when using sudo. On macOS, run the script without sudo; Python and curl must already be installed.
-
-Artifact generation uses Claude Code with your selected model and an Anthropic-compatible inference endpoint. For an existing installation, run `./install_claude.sh`; `./start_ws.sh --build` also installs/verifies the CLI. See [Claude Code artifact generation](docs/claude-generation.md) for llama.cpp setup.
+Install Node.js 22.19 or newer and npm before setup. The installer sets up the locked Pi dependencies and the Python virtual environment. On macOS, run setup without sudo. Existing installations can run `./install_pi.sh`. See [Pi document generation](docs/pi-generation.md).
 
 ### 3. Start Ollama and Pull a Model
 
@@ -319,9 +317,7 @@ For headless environments, automation, or remote access, CyberAgentFlow also shi
 This runner covers generated tools under `plugins/mcp_tools/`; built-in tools are
 outside its scope. Other generated artifacts use format validation.
 
-Generated tools include test plans and run automatically in a reusable container
-before publication, with up to two implementation repairs when checks fail. In **Configuration → Artifacts**, use **Run Tests** to rerun
-checks and **View Results** to inspect failures. The CLI uses the same runner:
+In **Configuration → Artifacts**, use **Run Tests** to exercise an existing tool with its Docker fixtures and **View Results** to inspect the checks. The CLI uses the same runner:
 
 ```bash
 python gen-tool_tests.py build
@@ -338,7 +334,7 @@ Cleanup is also available under **Configuration → Artifacts → Generated tool
 It removes leftover test containers and optionally unused reusable images, while
 protecting active tests and retaining artifacts and reports.
 
-### Documents, skills, and other artifacts
+### Document artifacts
 
 In **Recommendations → Artifact Generation**, select the suggested assets you want to
 review, or choose **Create custom artifact** to make one from a completed analysis.
@@ -346,11 +342,7 @@ New tooling recommendations show a
 **Build Recommendation** and **Test Recommendation** before you create the asset.
 Older analysis jobs need to be rerun with **Recommended Tooling Assets** selected to
 include those plans. Generated MCP tool test results appear in **Configuration →
-Artifacts → MCP Tools**. Supported outputs include Markdown
-documents, agent skills, RAG document packages, reusable templates, and structured JSON,
-alongside tools and playbooks. Open **Configuration → Artifacts** to preview, download,
-validate, and continue editing them. See [Generated artifacts](docs/generated-artifacts.md)
-for file formats, storage paths, and RAG ingestion details.
+Artifacts → MCP Tools**. Pi supports Markdown documents, defensive playbooks, RAG packages, reusable templates, and structured JSON. Open **Configuration → Artifacts** to preview, download, validate, and edit them. See [Generated artifacts](docs/generated-artifacts.md) for storage and formats.
 
 
 Tool actions support **No timeout** in the runtime controls, or

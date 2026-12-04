@@ -156,37 +156,19 @@ def test_analysis_scaffold_to_generated_artifact(monkeypatch, tmp_path, kind):
     assert "Recommended Next Changes" not in asset["prompt_content"]
     assert app._infer_plugin_kind(None, asset["prompt_content"]) == kind
 
+    import pi_generation
+
     generated = "# Log Review\n\nRead the supplied logs."
+    monkeypatch.setattr(pi_generation, "_complete", lambda *args: ({"playbook.md": generated}, "Saved"))
+    target = tmp_path / "review.md"
+    args = (kind, str(target), [{"role": "user", "content": asset["prompt_content"]}],
+            "openai", "http://provider.test/v1", None, "test-model", True)
     if kind == "mcp_tool":
-        generated = (
-            '### FILE: manifest.json\n```json\n'
-            '{"name":"log_review","description":"Review logs","command":"python3","args":["review.py"]}\n```\n'
-            '### FILE: review.py\n```python\nprint("Review logs")\n```\n'
-            '### FILE: tests/suite.json\n```json\n'
-            '{"version":1,"template":"python-files","cases":[{"name":"smoke","args":[],"exit_code":0,"stdout_contains":["Review logs"]}]}\n```\n'
-        )
-    import claude_generation
-    from generated_artifacts import parse_tool_files
-    monkeypatch.setattr(claude_generation, "claude_executable", lambda: "claude")
-    def fake_cli(workspace, *args, **kwargs):
-        files = {"playbook.md": generated} if kind == "playbook" else parse_tool_files(generated)
-        for name, content in files.items():
-            path = workspace / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(content)
-        return {"num_turns": 1}
-    monkeypatch.setattr(claude_generation, "run_claude", fake_cli)
-    monkeypatch.setattr(claude_generation.TestRun, "execute", lambda self, **kw: self.finish("blocked", "Test runtime unavailable"))
-    target = tmp_path / ("review.md" if kind == "playbook" else "review")
-    app._perform_plugin_generation(
-        kind, str(target), [{"role": "user", "content": asset["prompt_content"]}],
-        "openai", "http://provider.test/v1", None, "test-model", True,
-    )
-    if kind == "playbook":
-        assert target.read_text() == generated
+        with pytest.raises(ValueError, match="document artifacts"):
+            app._perform_plugin_generation(*args)
     else:
-        assert json.loads((target / "manifest.json").read_text())["name"] == "log_review"
-        assert (target / "review.py").read_text().strip() == 'print("Review logs")'
+        app._perform_plugin_generation(*args)
+        assert target.read_text() == generated
 
 
 def test_legacy_tooling_recommendations_still_create_scaffolding(monkeypatch, tmp_path):

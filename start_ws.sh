@@ -34,7 +34,7 @@ fi
 
 # 2. Install dependencies only when explicitly building or after first-time venv creation
 if [ "$BUILD_MODE" -eq 1 ]; then
-    bash "$PROJECT_DIR/install_claude.sh"
+    bash "$PROJECT_DIR/install_pi.sh"
     echo "[cyber-agentflow] Installing Python dependencies into the persistent venv..."
     "$PYTHON_BIN" -m pip install --upgrade pip
     "$PYTHON_BIN" -m pip install -r "$PROJECT_DIR/requirements.txt"

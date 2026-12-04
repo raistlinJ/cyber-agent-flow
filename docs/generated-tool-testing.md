@@ -3,13 +3,7 @@
 This runner tests generated MCP tools under `plugins/mcp_tools/`. It does not test
 built-in tools. Other generated artifacts use format validation instead.
 
-New MCP tools include `tests/suite.json` and any needed files under `tests/fixtures/`.
-Claude Code creates the files in staging, then CyberAgentFlow runs container tests.
-Failed assertions are returned to Claude Code for up to two implementation repairs;
-the first valid test plan and fixtures remain frozen. Each attempt's report is saved
-when the artifact is published. Generation success means validated files were produced;
-the separate test status can still be failed or unavailable. Playbooks do not execute
-these tests. See [Claude Code generation](claude-generation.md) for inference setup.
+The runner reads `tests/suite.json` and any bundled files under `tests/fixtures/`. Each run saves a report. Existing MCP tools can be tested from the WebUI or CLI.
 
 ## Setup and CLI
 
@@ -39,13 +33,6 @@ Open **Configuration → Artifacts → MCP Tools**. Each tool has a test status,
 changing the enabled-tool selection. Results show the environment, image ID, individual
 checks, output, failures, and timestamps. **Outdated** means the artifact or its test
 files have changed since the report was produced.
-
-If checks fail, choose **Continue with Claude** on the tool or in **View Results**.
-The dialog resumes from the original generation prompt, current source, and latest
-test results. Send instructions, then click **Test** after the prompt finishes.
-You can repeat this cycle; edits preserve the test plan and fixtures. See
-[interactive follow-up](claude-generation.md#interactive-follow-up-after-tests-fail)
-for context persistence and inference settings.
 
 Reports persist at `plugins/test_results/<tool_folder>/<test_id>.json`, separate from
 the generated artifact so regeneration does not erase history. CLI and WebUI use the
