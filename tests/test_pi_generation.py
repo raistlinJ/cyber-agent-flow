@@ -1,11 +1,24 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import socket
 from threading import Thread
 from urllib.parse import urlsplit
 
 import pytest
 
 import pi_generation
+
+
+def test_pi_reports_refused_model_connection(tmp_path):
+    try:
+        pi_generation.pi_command()
+    except ValueError:
+        pytest.skip("Install the Pi adapter to exercise the Node transport.")
+    with socket.socket() as unused_port:
+        unused_port.bind(("127.0.0.1", 0))
+        host = f"http://127.0.0.1:{unused_port.getsockname()[1]}"
+    with pytest.raises(ValueError, match=r"^The model endpoint refused the connection\."):
+        pi_generation.generate_artifact("markdown", tmp_path / "report", [], host, None, "fixture")
 
 
 @pytest.mark.parametrize("provider,path", [
