@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import shlex
 import signal
 import subprocess
@@ -63,6 +64,8 @@ def main():
             timed_out = False
             exit_code = None
             with tempfile.TemporaryDirectory() as work, tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+                if suite.get("stage_fixtures"):
+                    shutil.copytree(ARTIFACT / "tests/fixtures", work, dirs_exist_ok=True)
                 mock_bin = ARTIFACT / "tests" / "mocks"
                 for name in manifest.get("requires_commands", []):
                     mock = mock_bin / name

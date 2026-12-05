@@ -284,6 +284,36 @@ def test_generation_routes_selected_endpoint_and_model(generation_app, monkeypat
     assert "test-key" not in json.dumps(job)
 
 
+def test_unmet_saved_cases_fail_generation_after_one_repair(generation_app, monkeypatch, tmp_path):
+    app = generation_app
+    calls = []
+
+    def generate(kind, path, messages, *args, **kwargs):
+        calls.append(messages)
+        (tmp_path / "tool.py").write_text("print(0)")
+        return {"backend": "pi", "uses_saved_acceptance": True}
+
+    class FailedRun:
+        def __init__(self, *args):
+            pass
+
+        def execute(self):
+            return {"status": "failed", "cases": [{"name": "count", "status": "failed",
+                                                   "failures": ["JSON mismatch"]}]}
+
+    monkeypatch.setattr(app, "_perform_plugin_generation", generate)
+    monkeypatch.setattr(app, "_write_plugin_provenance", lambda *args: None)
+    monkeypatch.setattr(app, "TestRun", FailedRun)
+    messages = [{"role": "user", "content": "Saved brief"}]
+    app._plugin_job_wrapper("job_local", "run_test", "mcp_tool", "count", str(tmp_path),
+                            "count", messages, "openai", "http://localhost:8080", None, "model", True)
+    assert len(calls) == 2 and calls[1][:-1] == messages
+    assert "JSON mismatch" in calls[1][-1]["content"]
+    job = app._plugin_jobs["job_local"]
+    assert job["status"] == "failed"
+    assert job["generation"]["test_report"]["status"] == "failed"
+
+
 def test_pi_worker_persists_validation_and_progress(generation_app, monkeypatch, tmp_path):
     app = generation_app
     monkeypatch.setattr(app, "PLUGINS_DIR", str(tmp_path / "plugins"))

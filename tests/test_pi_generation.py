@@ -21,17 +21,21 @@ def test_pi_reports_refused_model_connection(tmp_path):
         pi_generation.generate_artifact("markdown", tmp_path / "report", [], host, None, "fixture")
 
 
-@pytest.mark.parametrize("provider,path", [
-    ("openai", "/v1/chat/completions"), ("litellm", "/v1/chat/completions"),
-    ("ollama_direct", "/v1/chat/completions"), ("claude", "/v1/messages"),
+@pytest.mark.parametrize("provider,path,source_only", [
+    ("openai", "/v1/chat/completions", False), ("litellm", "/v1/chat/completions", False),
+    ("ollama_direct", "/v1/chat/completions", False), ("claude", "/v1/messages", False),
+    ("openai", "/v1/chat/completions", True),
 ])
-def test_pi_stream_uses_selected_provider_and_model(tmp_path, provider, path):
+def test_pi_stream_uses_selected_provider_and_model(tmp_path, provider, path, source_only):
     try:
         pi_generation.pi_command()
     except ValueError:
         pytest.skip("Install the Pi adapter to exercise the Node transport.")
     requests = []
     bundle = json.dumps({"files": {"document.md": "# Fixture\nChecks passed."}, "summary": "Document saved"})
+
+    if source_only:
+        bundle = "```python\nprint('fixture')\n```"
 
     class Endpoint(BaseHTTPRequestHandler):
         def do_POST(self):
@@ -69,8 +73,13 @@ def test_pi_stream_uses_selected_provider_and_model(tmp_path, provider, path):
         try:
             host = f"http://127.0.0.1:{server.server_port}/v1"
             target = tmp_path / "fixture"
-            pi_generation.generate_artifact("markdown", str(target), [{"role": "user", "content": "Summarize fixtures"}],
-                                            host, "fixture-key", "configured-model", provider=provider)
+            if source_only:
+                files, _ = pi_generation._complete("Write the CLI", provider, host, "fixture-key", "configured-model",
+                                                   True, None, lambda _: None, system_prompt=pi_generation.SAVED_CASES_PROMPT)
+                assert files == {"tool.py": "print('fixture')"}
+            else:
+                pi_generation.generate_artifact("markdown", str(target), [{"role": "user", "content": "Summarize fixtures"}],
+                                                host, "fixture-key", "configured-model", provider=provider)
         finally:
             server.shutdown()
             worker.join()
@@ -78,7 +87,10 @@ def test_pi_stream_uses_selected_provider_and_model(tmp_path, provider, path):
     assert urlsplit(sent_path).path == path
     assert (bearer, api_key) == ((None, "fixture-key") if provider == "claude" else ("Bearer fixture-key", None))
     assert body["model"] == "configured-model" and not body.get("tools")
-    assert (target / "document.md").read_text() == "# Fixture\nChecks passed."
+    if source_only:
+        assert "response_format" not in body
+    else:
+        assert (target / "document.md").read_text() == "# Fixture\nChecks passed."
 
 
 @pytest.mark.parametrize("second_response,expected_files", [

@@ -114,7 +114,8 @@ def validate_tool_files(files, *, require_tests=False, expected_name=None, local
                 raise ValueError("Direct network tools require a loopback HTTP fixture.")
             cases = suite["cases"]
             known_input = any(case["exit_code"] == 0 and any(
-                "{artifact}/tests/fixtures/" in arg or "{target_url}" in arg for arg in case["args"]
+                "{artifact}/tests/fixtures/" in arg or "{target_url}" in arg
+                or (suite.get("stage_fixtures") and f"tests/fixtures/{arg}" in files) for arg in case["args"]
             ) for case in cases)
             if required:
                 known_input = known_input or any(case["exit_code"] == 0 and case["args"] for case in cases)

@@ -363,3 +363,52 @@ def test_cancel_completed_analysis_job_is_rejected(monkeypatch, tmp_path):
 
     assert response.status_code == 409
     assert payload["success"] is False
+
+
+def test_local_analysis_cases_survive_scaffolding_and_generation(monkeypatch, tmp_path):
+    import app
+    import pi_generation
+
+    contract = {
+        "fixtures": [{"name": "events.txt", "lines": ["ok", "", "warn"], "final_newline": False}],
+        "valid": [{"name": "nonblank records", "args": ["events.txt"], "stdout_json": {"count": 2}}],
+        "invalid": [{"name": "missing argument", "args": [], "exit_code": 2, "stderr_contains": ["required"]}],
+    }
+    block = ("- Type: new MCP tool\n- Name: count_records\n- Execution Capability: local_files\n"
+             "- Problem: manual counting\n- Expected Gain: one call\n- Build Recommendation: count nonblank lines\n"
+             "- Test Recommendation: " + json.dumps(contract, indent=2) +
+             "\n- AI Scaffolding Details: accept one file path and output count as JSON")
+    sections = app._analysis_required_sections("Entire Session", ["tooling_assets"])
+    report = "\n\n".join("## " + s + "\n" + (block if s == "Recommended Tooling Assets" else "- Finding.") for s in sections)
+    assert app._analysis_response_is_valid(report, "Entire Session", ["tooling_assets"])
+    bad = report.replace(json.dumps(contract, indent=2), "Check some files.")
+    attempts = []
+    def draft(block, error):
+        attempts.append(error)
+        assert "Name: count_records" in block
+        return json.dumps(contract).replace("events.txt", "../events.txt") if len(attempts) == 1 else json.dumps(contract)
+
+    report = app.complete_local_briefs(bad, draft)
+    assert len(attempts) == 2
+    assert "safe" in attempts[1]
+    assert "Check some files." not in report
+    monkeypatch.setattr(app, "RUNS_DIR", str(tmp_path))
+    app._create_scaffolding_from_analysis("analysis_run", report)
+    brief = app.app.test_client().get("/api/sessions/analysis_run/scaffolding").get_json()["assets"][0]["prompt_content"]
+    calls = []
+    def generate(prompt, *args, **kwargs):
+        calls.append(prompt)
+        files = {"tool.py": "print('test')"}
+        if len(calls) == 1:
+            files["tests/suite.json"] = "{}"  # A model cannot replace the oracle.
+        return files, "Count nonblank records"
+
+    monkeypatch.setattr(pi_generation, "_complete", generate)
+    target = tmp_path / "count_records"
+    pi_generation.generate_artifact("mcp_tool", target, [{"role": "user", "content": brief}], "http://test", None, "fixture")
+    assert len(calls) == 2
+    assert (target / "tests/fixtures/events.txt").read_bytes() == b"ok\n\nwarn"
+    cases = json.loads((target / "tests/suite.json").read_text())["cases"]
+    assert [case["args"] for case in cases] == [["--help"], ["events.txt"], []]
+    assert cases[1]["stdout_json"] == {"count": 2}
+    assert cases[2]["exit_code"] == 2 and cases[2]["stderr_contains"] == ["required"]

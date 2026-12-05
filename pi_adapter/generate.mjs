@@ -72,7 +72,7 @@ try {
         return events.result();
     }
     const jsonObject = { type: 'json_object' };
-    const formats = anthropic ? [null] : [jsonObject, null];
+    const formats = anthropic || request.pythonSourceOnly ? [null] : [jsonObject, null];
     if (request.localToolBundle && !anthropic) {
         const textFile = { type: 'string' };
         const strings = { type: 'array', items: textFile };

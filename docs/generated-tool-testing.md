@@ -59,6 +59,9 @@ API: `POST /api/plugins/mcp-tools/<tool_folder>/tests` starts a background run;
 Both initial templates use Python 3.12 slim with the Python standard library:
 
 - `python-files`: run the tool against bundled fixture files.
+  With `stage_fixtures: true`, the runner copies the contents of `tests/fixtures/`
+  into each case's working directory before launch. This preserves relative CLI
+  arguments and gives each case a fresh copy of the input.
 - `python-http`: start a local GET-only HTTP fixture server inside the runner container.
   Unknown routes return 404. No host port is exposed.
 

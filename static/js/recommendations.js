@@ -96,6 +96,7 @@
 
     function jobStatus(job) {
         if (!job) return 'pending';
+        if (job.status === 'failed') return 'failed';
         if (job.output) return job.output.kind === 'mcp_tool'
             ? (job.review?.status === 'approved' ? 'approved' : 'review_pending') : 'saved';
         return job.status === 'success' ? 'missing' : job.status;

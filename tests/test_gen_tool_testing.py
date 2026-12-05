@@ -161,11 +161,13 @@ try:
 except OSError:
     blocked = True
 Path("scratch.txt").write_text("temporary")
-print(json.dumps({"fixture": Path(sys.argv[1]).read_text(), "read_only": read_only, "external_network_blocked": blocked}))
+print(json.dumps({"path": sys.argv[1], "fixture": Path(sys.argv[1]).read_text(), "read_only": read_only, "external_network_blocked": blocked}))
 ''')
-    suite = {"version": 1, "template": "python-files", "cases": [
+    suite = {"version": 1, "template": "python-files", "stage_fixtures": True, "cases": [
         {"name": "file fixture and isolation", "args": ["{artifact}/tests/fixtures/input.txt"], "exit_code": 0,
-         "stdout_json": {"fixture": "sample", "read_only": True, "external_network_blocked": True}}
+         "stdout_json": {"path": "/artifact/tests/fixtures/input.txt", "fixture": "sample", "read_only": True, "external_network_blocked": True}},
+        {"name": "relative CLI argument", "args": ["input.txt"], "exit_code": 0,
+         "stdout_json": {"path": "input.txt", "fixture": "sample", "read_only": True, "external_network_blocked": True}},
     ]}
     (target / "tests/suite.json").write_text(json.dumps(suite))
     command = [sys.executable, str(gen_tool_tests.ROOT / "gen-tool_tests.py"), "--plugins-dir", str(root)]

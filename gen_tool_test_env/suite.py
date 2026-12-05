@@ -11,6 +11,8 @@ def validate_suite(suite):
         raise ValueError("tests/suite.json must use version 1.")
     if suite.get("template") not in TEMPLATES:
         raise ValueError("Test template must be python-files or python-http.")
+    if type(suite.get("stage_fixtures", False)) is not bool or (suite.get("stage_fixtures") and suite["template"] != "python-files"):
+        raise ValueError("stage_fixtures requires a boolean and the python-files template.")
     cases = suite.get("cases")
     if not isinstance(cases, list) or not 1 <= len(cases) <= 12:
         raise ValueError("Test suite must contain 1–12 cases.")
