@@ -66,3 +66,52 @@ def test_pi_stream_uses_selected_provider_and_model(tmp_path, provider, path):
     assert (bearer, api_key) == ((None, "fixture-key") if provider == "claude" else ("Bearer fixture-key", None))
     assert body["model"] == "configured-model" and not body.get("tools")
     assert (target / "document.md").read_text() == "# Fixture\nChecks passed."
+
+
+@pytest.mark.parametrize("second_response,expected_files", [
+    ({"files": {"tool.py": "print('ready')"}, "summary": "Tool files returned"}, {"tool.py": "print('ready')"}),
+    ({"plan": "Still no files"}, None),
+])
+def test_mcp_generation_retries_missing_file_bundle_once(second_response, expected_files):
+    try:
+        pi_generation.pi_command()
+    except ValueError:
+        pytest.skip("Install the Pi adapter to exercise the Node transport.")
+    requests = []
+
+    class Endpoint(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append(body)
+            reply = {"plan": "I will create the tool"} if len(requests) == 1 else second_response
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for delta, finish in [({"role": "assistant", "content": json.dumps(reply)}, None), ({}, "stop")]:
+                chunk = {"id": "fixture", "model": "configured-model", "object": "chat.completion.chunk",
+                         "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+                self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+            self.wfile.write(b"data: [DONE]\n\n")
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Endpoint) as server:
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            host = f"http://127.0.0.1:{server.server_port}/v1"
+            args = ("Generate the selected MCP tool", "openai", host, "fixture-key", "configured-model", True, None, lambda _: None)
+            if expected_files is None:
+                with pytest.raises(ValueError, match="No artifact was saved"):
+                    pi_generation._complete(*args, system_prompt=pi_generation.TOOL_PROMPT, retry_missing_files=True)
+            else:
+                files, summary = pi_generation._complete(*args, system_prompt=pi_generation.TOOL_PROMPT,
+                                                         retry_missing_files=True)
+                assert (files, summary) == (expected_files, "Tool files returned")
+        finally:
+            server.shutdown()
+            worker.join()
+    assert len(requests) == 2
+    assert all(request["model"] == "configured-model" for request in requests)
+    assert "nonempty files object" in requests[1]["messages"][-1]["content"]
