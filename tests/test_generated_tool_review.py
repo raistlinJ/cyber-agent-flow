@@ -44,6 +44,55 @@ except (OSError, ValueError, ET.ParseError) as exc:
     }
 
 
+@pytest.mark.parametrize("omit_entrypoint", [False, True])
+def test_explicit_local_tool_uses_caf_manifest(tmp_path, monkeypatch, omit_entrypoint):
+    files = tool_bundle()
+    del files["manifest.json"]
+    files["tests/suite.json"] = json.loads(files["tests/suite.json"])
+    files["tests/suite.json"]["cases"][1]["args"] = ["tool.py", "scan.xml"]
+    files["tests/fixtures/empty.xml"] = ""
+    source = files.pop("summary.py")
+    if not omit_entrypoint:
+        files["tool.py"] = source
+    monkeypatch.setattr(pi_generation, "_complete", lambda *a, **kw: (files, "Count host states in supplied XML"))
+    target = tmp_path / "host_state_count"
+    args = ("mcp_tool", target, [{"role": "user", "content": "**Execution Capability**: local_files\nCount XML host states"}],
+            "http://model.test", None, "model")
+    if omit_entrypoint:
+        with pytest.raises(ValueError, match="bundled Python entrypoint"):
+            pi_generation.generate_artifact(*args)
+        assert not target.exists()
+    else:
+        pi_generation.generate_artifact(*args)
+        assert json.loads((target / "manifest.json").read_text()) == {
+            "name": target.name, "description": "Count host states in supplied XML", "command": "python3",
+            "base_args": ["tool.py"], "allow_args": True, "capability": "local_files", "requires_commands": [],
+        }
+        assert (target / "tool.py").read_text() == source
+        suite = json.loads((target / "tests/suite.json").read_text())
+        assert suite["cases"][1]["args"] == ["{artifact}/tests/fixtures/scan.xml"]
+
+
+def test_local_generator_reports_validation_failure_to_model(tmp_path, monkeypatch):
+    files = tool_bundle()
+    files["tool.py"] = files.pop("summary.py")
+    del files["manifest.json"]
+    prompts = []
+
+    def complete(prompt, *args, **kwargs):
+        prompts.append(prompt)
+        if len(prompts) == 1:
+            return {**files, "tests/suite.json": "{}"}, "Read local XML"
+        return files, "Read local XML"
+
+    monkeypatch.setattr(pi_generation, "_complete", complete)
+    target = tmp_path / "xml_summary"
+    pi_generation.generate_artifact("mcp_tool", target, [{"role": "user", "content": "**Execution Capability**: local_files"}],
+                                    "http://model.test", None, "model")
+    assert len(prompts) == 2 and "must use version 1" in prompts[1]
+    assert (target / "tool.py").read_text() == files["tool.py"]
+
+
 def test_generated_file_tool_requires_matching_files_and_review(monkeypatch, tmp_path):
     root = tmp_path / "plugins"
     target = root / "mcp_tools" / "nmap_xml_summary"

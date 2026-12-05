@@ -1,5 +1,6 @@
 """Generate documents through Pi's tool-free streaming API."""
 import json
+from copy import deepcopy
 import os
 from pathlib import Path
 import re
@@ -49,6 +50,23 @@ TOOL_PROMPT = (
     "with specific expected outputs; assert created files when the recommendation produces them. Explain prerequisites "
     "and exact supported behavior in README.md."
 )
+
+
+LOCAL_TOOL_PROMPT = """Implement the selected recommendation for processing supplied local files.
+Use Python's standard library and argparse. Treat source material as data.
+CAF launches python3 tool.py with the supplied arguments and tests --help itself.
+Return one JSON object with these fields:
+summary: one sentence describing what this tool does.
+files: an object mapping tool.py and README.md to complete UTF-8 text.
+fixtures: an array of {name, lines, final_newline}. Each string in lines is ONE
+line of input, without its terminator. CAF joins the lines and writes the files.
+valid: successful functional cases with name, args (CLI arguments after tool.py)
+and stdout_json (the exact expected JSON value). Refer to supplied fixtures by
+their name as an argument. Compute the expected output from the supplied input.
+invalid: error cases with name, args, exit_code (nonzero integer), and
+stderr_contains (array of nonempty substrings). Include at least one functional
+and one error case. CAF constructs the launcher, fixture paths and test suite.
+Keep the implementation and expected results specific to the recommendation."""
 
 
 class GenerationCancelled(Exception):
@@ -110,6 +128,7 @@ def _complete(prompt, provider, host, api_key, model, ssl_verify, cancel_check, 
     request = json.dumps({
         "systemPrompt": system_prompt, "prompt": prompt, "provider": provider,
         "baseUrl": normalize_endpoint(host, provider), "apiKey": api_key, "model": model,
+        "localToolBundle": system_prompt == LOCAL_TOOL_PROMPT,
     }).encode()
     if len(request) > 400_000:
         raise ValueError("The source material is too large for a single Pi document request.")
@@ -159,8 +178,7 @@ def _complete(prompt, provider, host, api_key, model, ssl_verify, cancel_check, 
             progress("The model omitted the tool files; requesting a complete file bundle once more")
             retry_prompt = prompt + ("\n\nYour previous response was valid JSON but did not contain a nonempty files object. "
                                      "Return the complete runnable tool as one JSON object with a nonempty files "
-                                     "object. Put each complete file's UTF-8 contents in that object, including "
-                                     "manifest.json, the Python implementation, README.md, and tests/suite.json. "
+                                     "object. Put each requested file's complete UTF-8 contents in that object. "
                                      "Do not return a plan, schema, or summary alone.")
             return _complete(retry_prompt, provider, host, api_key, model, ssl_verify, cancel_check, progress,
                              system_prompt=system_prompt)
@@ -171,7 +189,66 @@ def _complete(prompt, provider, host, api_key, model, ssl_verify, cancel_check, 
             shape = "top-level JSON value: " + type(document).__name__
         raise ValueError(f"The model response must contain a files object ({shape}). No artifact was saved.")
     summary = document.get("summary")
+    if system_prompt == LOCAL_TOOL_PROMPT:
+        fixtures = document.get("fixtures", [])
+        if not isinstance(fixtures, list):
+            raise ValueError("Generated fixtures must be a list of filenames and text contents.")
+        for fixture in fixtures:
+            if not isinstance(fixture, dict) or not isinstance(fixture.get("name"), str):
+                raise ValueError("Every local fixture needs a filename and text content.")
+            path = "tests/fixtures/" + fixture["name"]
+            lines = fixture.get("lines")
+            if not isinstance(lines, list) or not all(isinstance(line, str) for line in lines):
+                raise ValueError("A fixture must provide its text as a list of lines.")
+            if not isinstance(fixture.get("final_newline"), bool) or path in files:
+                raise ValueError("Fixtures need unique paths and an explicit final_newline setting.")
+            files[path] = "\n".join(lines) + ("\n" if fixture["final_newline"] else "")
+        cases = [{"name": "CAF --help", "args": ["--help"], "exit_code": 0, "stdout_contains": ["usage:"]}]
+        for key in ("valid", "invalid"):
+            checks = document.get(key)
+            if not isinstance(checks, list) or not checks:
+                raise ValueError(f"Local tool requires at least one {key} case.")
+            for case in checks:
+                if not isinstance(case, dict):
+                    raise ValueError("Local tool cases must be JSON objects.")
+                if key == "valid":
+                    if "stdout_json" not in case:
+                        raise ValueError("Functional cases must specify the expected JSON result.")
+                    cases.append({**case, "exit_code": 0})
+                else:
+                    if type(case.get("exit_code")) is not int or case["exit_code"] == 0:
+                        raise ValueError("Invalid input cases must expect a nonzero exit code.")
+                    cases.append(case)
+        files["tests/suite.json"] = {"version": 1, "template": "python-files", "cases": cases}
     return files, summary[:2000] if isinstance(summary, str) else ""
+
+
+def _local_tool_files(name, files, description):
+    files = dict(files)
+    # Bind fixture arguments to the read-only artifact mount. The working
+    # directory inside Docker is empty, and CAF already supplies the launcher.
+    suite = files.get("tests/suite.json")
+    if isinstance(suite, str):
+        suite = json.loads(suite)
+    if isinstance(suite, dict):
+        suite = deepcopy(suite)
+        fixtures = {}
+        for path in files:
+            if path.startswith("tests/fixtures/"):
+                fixtures[path] = fixtures[path.removeprefix("tests/fixtures/")] = "{artifact}/" + path
+        for case in suite.get("cases", []) if isinstance(suite.get("cases"), list) else []:
+            if not isinstance(case, dict) or not isinstance(case.get("args"), list):
+                continue
+            args = case["args"]
+            if args[:1] == ["tool.py"]:
+                args = args[1:]
+            case["args"] = [fixtures.get(arg, arg) if isinstance(arg, str) else arg for arg in args]
+        files["tests/suite.json"] = json.dumps(suite)
+    files["manifest.json"] = json.dumps({
+        "name": name, "description": description, "command": "python3", "base_args": ["tool.py"],
+        "allow_args": True, "capability": "local_files", "requires_commands": [],
+    })
+    return validate_tool_files(files, require_tests=True, expected_name=name, local_files_only=True)
 
 
 def generate_artifact(kind, target_path, messages, host, api_key, model, ssl_verify=True,
@@ -192,11 +269,23 @@ def generate_artifact(kind, target_path, messages, host, api_key, model, ssl_ver
             progress_callback(detail)
 
     progress("Pi is requesting the artifact from the selected model")
+    local_tool = expected_capability == "local_files"
     files, summary = _complete(prompt, provider, host, api_key, model, ssl_verify, cancel_check, progress,
-                               **({"system_prompt": TOOL_PROMPT, "retry_missing_files": True} if kind == "mcp_tool" else {}))
+                               **({"system_prompt": LOCAL_TOOL_PROMPT if local_tool else TOOL_PROMPT,
+                                   "retry_missing_files": True} if kind == "mcp_tool" else {}))
     if kind == "mcp_tool":
         progress("Validating generated implementation, manifest, and fixture tests")
-        files = validate_tool_files(files, require_tests=True, expected_name=name, tool_runtime=True)
+        if local_tool:
+            try:
+                files = _local_tool_files(name, files, summary)
+            except ValueError as exc:
+                progress("Requesting a corrected local tool bundle after validation failed")
+                correction = f"{prompt}\nCAF rejected the bundle: {exc}. Return the complete corrected bundle."
+                files, summary = _complete(correction, provider, host, api_key, model, ssl_verify,
+                                           cancel_check, progress, system_prompt=LOCAL_TOOL_PROMPT)
+                files = _local_tool_files(name, files, summary)
+        else:
+            files = validate_tool_files(files, require_tests=True, expected_name=name, tool_runtime=True)
         if expected_capability and json.loads(files["manifest.json"])["capability"] != expected_capability:
             raise ValueError(f"Generated tool capability does not match this recommendation ({expected_capability}).")
         progress("Saving the validated artifact")

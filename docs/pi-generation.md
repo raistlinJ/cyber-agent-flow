@@ -12,8 +12,10 @@ endpoints. It uses Anthropic Messages when you select Anthropic API.
 For Ollama, Pi uses its OpenAI-compatible API for generation.
 
 Pi returns document and instruction-only skill files as data. For MCP tools,
-Pi returns a Python implementation, manifest, README, and fixture suite for
-the selected recommendation. The manifest declares whether the tool processes
+Pi returns a Python implementation, README, and fixture suite for the selected
+recommendation. For briefs marked `local_files`, CAF supplies the launch manifest
+for `python3 tool.py` using the requested tool name and the model's description.
+The manifest declares whether the tool processes
 local files, invokes host commands, or accesses the network, plus any required
 binaries. CAF validates the bundle, then runs its fixtures in Docker. Docker
 has no external network; HTTP tools use a loopback server and command tools

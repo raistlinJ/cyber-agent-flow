@@ -47,8 +47,13 @@ def validate_file_paths(files):
 def validate_tool_files(files, *, require_tests=False, expected_name=None, local_files_only=False, tool_runtime=False):
     files = dict(files)
     validate_file_paths(files)
-    if not files or any(not isinstance(content, str) or not content for content in files.values()):
-        raise ValueError("Generated files must contain nonempty UTF-8 text.")
+    if not files:
+        raise ValueError("Generated file bundle is empty.")
+    for path, content in files.items():
+        if not isinstance(content, str):
+            raise ValueError(f"Generated file must contain UTF-8 text: {path}")
+        if not content and not path.startswith("tests/fixtures/"):
+            raise ValueError(f"Generated file must contain nonempty UTF-8 text: {path}")
     if sum(len(content.encode("utf-8")) for content in files.values()) > 2_000_000:
         raise ValueError("Generated file bundle exceeds 2 MB.")
     if "manifest.json" not in files:

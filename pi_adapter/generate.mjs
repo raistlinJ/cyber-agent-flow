@@ -43,7 +43,7 @@ try {
     const seen = new Set();
     let httpStatus;
     let transportError;
-    async function complete(jsonMode) {
+    async function complete(format) {
         httpStatus = undefined;
         transportError = undefined;
         const events = stream(model, context, {
@@ -61,7 +61,7 @@ try {
                 }
             },
             onResponse: response => { httpStatus = response.status; },
-            ...(jsonMode && { onPayload: payload => ({ ...payload, response_format: { type: 'json_object' } }) }),
+            ...(format && { onPayload: payload => ({ ...payload, response_format: format }) }),
         });
         for await (const event of events) {
             if (['thinking_start', 'text_start'].includes(event.type) && !seen.has(event.type)) {
@@ -71,10 +71,38 @@ try {
         }
         return events.result();
     }
-    let response = await complete(!anthropic);
-    if (!anthropic && response.stopReason === 'error' && [400, 422].includes(httpStatus)
-        && /response.format|json.object|json mode/i.test(response.errorMessage || '')) {
-        response = await complete(false);
+    const jsonObject = { type: 'json_object' };
+    const formats = anthropic ? [null] : [jsonObject, null];
+    if (request.localToolBundle && !anthropic) {
+        const textFile = { type: 'string' };
+        const strings = { type: 'array', items: textFile };
+        const check = (fields, required) => ({
+            type: 'array', minItems: 1, maxItems: 10,
+            items: { type: 'object', additionalProperties: false,
+                required: ['name', 'args', ...required],
+                properties: { name: textFile, args: strings, ...fields } },
+        });
+        const errors = { type: 'array', minItems: 1, items: { type: 'string', minLength: 1 } };
+        formats.unshift({ type: 'json_schema', json_schema: { name: 'local_tool_bundle', schema: {
+            type: 'object', required: ['summary', 'files', 'fixtures', 'valid', 'invalid'], additionalProperties: false,
+            properties: {
+                summary: { type: 'string', minLength: 1 },
+                files: { type: 'object', required: ['tool.py', 'README.md'], additionalProperties: false,
+                    properties: { 'tool.py': textFile, 'README.md': textFile } },
+                fixtures: { type: 'array', minItems: 1, items: { type: 'object',
+                    required: ['name', 'lines', 'final_newline'], additionalProperties: false,
+                    properties: { name: textFile, lines: strings, final_newline: { type: 'boolean' } } } },
+                valid: check({ stdout_json: {} }, ['stdout_json']),
+                invalid: check({ exit_code: { type: 'integer', minimum: 1, maximum: 255 },
+                    stderr_contains: errors }, ['exit_code', 'stderr_contains']),
+            },
+        } } });
+    }
+    let response;
+    for (const format of formats) {
+        response = await complete(format);
+        if (response.stopReason !== 'error' || !/response.format|json[._ ](?:object|schema|mode)/i.test(response.errorMessage || '')
+            || ![400, 422].includes(httpStatus ?? Number(response.errorMessage?.match(/^\s*(400|422)\b/)?.[1]))) break;
     }
     if (response.stopReason === 'error' || response.stopReason === 'aborted') {
         if (transportError) throw new Error(transportError);

@@ -82,7 +82,11 @@ def test_pi_stream_uses_selected_provider_and_model(tmp_path, provider, path):
 
 
 @pytest.mark.parametrize("second_response,expected_files", [
-    ({"files": {"tool.py": "print('ready')"}, "summary": "Tool files returned"}, {"tool.py": "print('ready')"}),
+    ({"files": {"tool.py": "print('ready')"}, "summary": "Tool files returned",
+      "fixtures": [{"name": "input.log", "lines": ["one", "two"], "final_newline": True}],
+      "valid": [{"name": "read input", "args": ["input.log"], "stdout_json": {"lines": 2}}],
+      "invalid": [{"name": "no args", "args": [], "exit_code": 2, "stderr_contains": ["required"]}]},
+     {"tool.py": "print('ready')", "tests/fixtures/input.log": "one\ntwo\n"}),
     ({"plan": "Still no files"}, None),
 ])
 def test_mcp_generation_retries_missing_file_bundle_once(second_response, expected_files):
@@ -117,14 +121,18 @@ def test_mcp_generation_retries_missing_file_bundle_once(second_response, expect
             args = ("Generate the selected MCP tool", "openai", host, "fixture-key", "configured-model", True, None, lambda _: None)
             if expected_files is None:
                 with pytest.raises(ValueError, match="No artifact was saved"):
-                    pi_generation._complete(*args, system_prompt=pi_generation.TOOL_PROMPT, retry_missing_files=True)
+                    pi_generation._complete(*args, system_prompt=pi_generation.LOCAL_TOOL_PROMPT, retry_missing_files=True)
             else:
-                files, summary = pi_generation._complete(*args, system_prompt=pi_generation.TOOL_PROMPT,
+                files, summary = pi_generation._complete(*args, system_prompt=pi_generation.LOCAL_TOOL_PROMPT,
                                                          retry_missing_files=True)
+                suite = files.pop("tests/suite.json")
                 assert (files, summary) == (expected_files, "Tool files returned")
+                assert suite["cases"][0]["args"] == ["--help"]
+                assert suite["cases"][1]["stdout_json"] == {"lines": 2}
         finally:
             server.shutdown()
             worker.join()
     assert len(requests) == 2
+    assert all(request["response_format"]["type"] == "json_schema" for request in requests)
     assert all(request["model"] == "configured-model" for request in requests)
     assert "nonempty files object" in requests[1]["messages"][-1]["content"]
