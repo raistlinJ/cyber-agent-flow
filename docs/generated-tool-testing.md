@@ -41,9 +41,10 @@ to set it up and rerun. Existing tools without a suite remain **Not tested**.
 ## WebUI
 
 Open **Configuration → Artifacts → MCP Tools**. Each tool has a test status,
-**Run Tests**, and **View Results**. Running tests updates automatically without
-changing the enabled-tool selection. Results show the environment, image ID, individual
-checks, output, failures, and timestamps. **Outdated** means the artifact or its test
+**Run Tests**, and **View Results**. **Run Tests** opens a dialog that follows that run and stays open until you close it.
+Expand a fixture case to inspect its arguments, expected checks, exit code, output, and
+failure messages. **Run details** shows timestamps, the Docker image, and the tested
+artifact fingerprint. **View Results** reopens the latest report. **Outdated** means the artifact or its test
 files have changed since the report was produced.
 
 Reports persist at `plugins/test_results/<tool_folder>/<test_id>.json`, separate from
@@ -52,7 +53,7 @@ same runner, reports, and process lock. A second run for the same tool is reject
 one is active. An interrupted app/CLI run is shown as a test error when next inspected.
 
 API: `POST /api/plugins/mcp-tools/<tool_folder>/tests` starts a background run;
-`GET` on that URL returns the latest report. `GET /api/plugins` includes test summaries.
+`GET` on that URL returns the latest report. Append `?test_id=<test_id>` to read a specific run. `GET /api/plugins` includes test summaries.
 
 ## Environments and test plans
 

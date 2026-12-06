@@ -102,13 +102,18 @@ def write_report(path, report):
             os.unlink(temporary)
 
 
-def latest_report(plugins_dir, name):
+def latest_report(plugins_dir, name, test_id=None):
     artifact = tool_path(plugins_dir, name)
     folder = Path(plugins_dir) / "test_results" / name
-    paths = sorted(folder.glob("*.json"), reverse=True)
-    if not paths:
-        return {"status": "not_tested", "tool": name}
-    report = json.loads(paths[0].read_text())
+    if test_id is not None:
+        if not re.fullmatch(r"[0-9]{8}T[0-9]{12}_[a-f0-9]{8}", test_id):
+            raise ValueError("Invalid test run ID.")
+        path = folder / f"{test_id}.json"
+    else:
+        path = max(folder.glob("*.json"), default=None)
+        if path is None:
+            return {"status": "not_tested", "tool": name}
+    report = json.loads(path.read_text())
     try:
         report["outdated"] = report.get("artifact_sha256") != fingerprint(artifact)
     except (ValueError, OSError):
@@ -119,7 +124,8 @@ def latest_report(plugins_dir, name):
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 report.update(status="error", message="Test worker stopped before finishing. Run tests again.")
             except BlockingIOError:
-                pass
+                if test_id and path != max(folder.glob("*.json"), default=None):
+                    report.update(status="error", message="This test worker stopped before finishing.")
     return report
 
 
@@ -145,6 +151,7 @@ class TestRun:
             raise
 
     def finish(self, status, message=None, **fields):
+        self.report.pop("phase", None)
         self.report.update(status=status, finished_at=timestamp(), **fields)
         if message:
             self.report["message"] = message
@@ -171,7 +178,8 @@ class TestRun:
             if not (self.artifact / "tests/suite.json").is_file():
                 return self.finish("not_tested", "No tests/suite.json. Regenerate with tests or add a test plan.")
             suite = load_suite(self.artifact / "tests/suite.json")
-            self.report["template"] = suite["template"]
+            self.report.update(template=suite["template"], phase="Checking Docker and the test image")
+            write_report(self.path, self.report)
             if not docker:
                 return self.finish("blocked", "Docker is unavailable. Install/start Docker and rerun tests.")
             inspect = subprocess.run([docker, "image", "inspect", IMAGE, "--format", "{{.Id}}"], capture_output=True, text=True, timeout=15)
@@ -188,7 +196,10 @@ class TestRun:
                     target.chmod(0o755 if item.relative_to(self.artifact).parts[:2] == ("tests", "mocks") else 0o644)
                 # The report describes exactly the snapshot executed, even during regeneration.
                 self.report["artifact_sha256"] = fingerprint(snapshot)
-                load_suite(snapshot / "tests/suite.json")
+                suite = load_suite(snapshot / "tests/suite.json")
+                self.report.update(template=suite["template"], case_plan=suite["cases"],
+                                   phase="Running fixture cases in Docker")
+                write_report(self.path, self.report)
                 command = [docker, "run", "--rm", "--pull=never", "--name", container,
                            *docker_labels(),
                            "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",

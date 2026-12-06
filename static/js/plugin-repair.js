@@ -171,7 +171,8 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     el('test').addEventListener('click', () => {
         if (el('test').disabled) return;
-        action(() => jsonRequest(`${endpoint()}/${kind === 'mcp_tool' ? 'tests' : 'validate'}`, { method: 'POST' }));
+        action(() => kind === 'mcp_tool' ? window.openPluginTestReport(folder, true)
+            : jsonRequest(`${endpoint()}/validate`, { method: 'POST' }));
     });
     el('cancel').addEventListener('click', () => {
         const active = context?.turns?.findLast(turn => turn.status === 'running');

@@ -73,7 +73,7 @@ def test_rejects_invalid_test_contract(change):
 
 
 def test_container_deadline_cleans_up_and_retains_report(plugin, monkeypatch):
-    root, _ = plugin
+    root, target = plugin
     calls = []
     monkeypatch.setattr(gen_tool_tests.shutil, "which", lambda _: "/bin/docker")
 
@@ -82,6 +82,9 @@ def test_container_deadline_cleans_up_and_retains_report(plugin, monkeypatch):
         if args[1] == "image":
             return subprocess.CompletedProcess(args, 0, "sha256:fixture\n", "")
         if args[1] == "run":
+            progress = gen_tool_tests.latest_report(root, "http_probe")
+            assert progress["phase"] == "Running fixture cases in Docker"
+            assert progress["case_plan"] == json.loads((target / "tests/suite.json").read_text())["cases"]
             assert "--network=none" in args
             assert "--read-only" in args
             assert "--cap-drop=ALL" in args
@@ -93,6 +96,7 @@ def test_container_deadline_cleans_up_and_retains_report(plugin, monkeypatch):
     assert report["status"] == "error"
     assert calls[-1][1:3] == ["rm", "-f"]
     assert gen_tool_tests.latest_report(root, "http_probe")["status"] == "error"
+    assert report["case_plan"] and "phase" not in report
 
 
 def test_api_start_and_read_results(plugin, monkeypatch):
@@ -113,6 +117,13 @@ def test_api_start_and_read_results(plugin, monkeypatch):
     assert response.status_code == 202
     assert response.get_json()["trigger"] == "webui"
     assert client.get("/api/plugins/mcp-tools/http_probe/tests").get_json()["status"] == "blocked"
+    first_id = response.get_json()["test_id"]
+    url = "/api/plugins/mcp-tools/http_probe/tests"
+    second_id = client.post(url).get_json()["test_id"]
+    assert first_id != second_id
+    assert client.get(url, query_string={"test_id": first_id}).get_json()["test_id"] == first_id
+    assert client.get(url, query_string={"test_id": "../invalid"}).status_code == 400
+    assert client.get(url, query_string={"test_id": "20000101T000000000000_00000000"}).status_code == 404
     assert client.post("/api/plugins/mcp-tools/../tests").status_code == 400
     plugins = client.get("/api/plugins").get_json()
     assert plugins["mcp_tools"][0]["test_report"]["status"] == "blocked"

@@ -5322,8 +5322,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     const result = await response.json();
                     if (!response.ok) throw new Error(result.error || 'Unable to load tool files.');
                     const lines = Object.entries(result.files).map(([path, body]) => `### ${path}\n${body}`).join('\n\n');
-                    document.getElementById('plugin-test-results-title').textContent = `Review Tool: ${name}`;
-                    document.getElementById('plugin-test-results-content').textContent = `Output: ${entry.path}\nTest: ${result.test_report.status}\nMissing commands: ${(result.review.missing_commands || []).join(', ') || 'none'}\nFingerprint: ${result.artifact_sha256}\n\n${lines}`;
+                    document.getElementById('plugin-review-title').textContent = `Review Tool: ${name}`;
+                    document.getElementById('plugin-review-content').textContent = `Output: ${entry.path}\nTest: ${result.test_report.status}\nMissing commands: ${(result.review.missing_commands || []).join(', ') || 'none'}\nFingerprint: ${result.artifact_sha256}\n\n${lines}`;
                     const approveButton = document.getElementById('plugin-tool-approve');
                     approveButton.hidden = result.test_report.status !== 'passed' || result.test_report.outdated
                         || result.review.status === 'approved' || result.review.missing_commands?.length;
@@ -5342,49 +5342,11 @@ document.addEventListener('DOMContentLoaded', () => {
                         } catch (error) { showAlert(error.message, 'error'); }
                         finally { approveButton.disabled = false; }
                     };
-                    document.getElementById('plugin-test-results-dialog').showModal();
+                    document.getElementById('plugin-review-dialog').showModal();
                 } catch (error) { showAlert(error.message, 'error'); }
             });
-            wrapper.querySelector('.plugin-run-tests').addEventListener('click', async event => {
-                event.currentTarget.disabled = true;
-                try {
-                    const response = await fetch(`/api/plugins/mcp-tools/${encodeURIComponent(entry.folder)}/tests`, { method: 'POST' });
-                    const data = await response.json();
-                    if (!response.ok) throw new Error(data.error || 'Unable to start tests.');
-                } catch (error) {
-                    showAlert(error.message, 'error');
-                } finally {
-                    await loadPluginsIntoConfig();
-                }
-            });
-            wrapper.querySelector('.plugin-view-tests').addEventListener('click', async () => {
-                try {
-                    const response = await fetch(`/api/plugins/mcp-tools/${encodeURIComponent(entry.folder)}/tests`);
-                    const result = await response.json();
-                    if (!response.ok) throw new Error(result.error || 'Unable to load results.');
-                    document.getElementById('plugin-test-results-title').textContent = `Test Results: ${name}`;
-                    document.getElementById('plugin-tool-approve').hidden = true;
-                    const lines = [
-                        `Status: ${result.status}${result.outdated ? ' (outdated — artifact changed)' : ''}`,
-                        `Environment: ${result.template || 'Not selected'}`,
-                        `Image: ${result.image_id || result.image || 'Not available'}`,
-                        `Started: ${result.started_at || ''}`,
-                        `Finished: ${result.finished_at || 'In progress'}`,
-                        result.message || '',
-                        ...((result.cases || []).map(test => [
-                            `\n${test.status.toUpperCase()}: ${test.name} (${test.duration_seconds}s)`,
-                            ...(test.failures || []),
-                            `stdout:\n${test.stdout || '(empty)'}`,
-                            `stderr:\n${test.stderr || '(empty)'}`,
-                            test.output_truncated ? '[Output truncated]' : '',
-                        ].join('\n'))),
-                    ];
-                    document.getElementById('plugin-test-results-content').textContent = lines.join('\n');
-                    document.getElementById('plugin-test-results-dialog').showModal();
-                } catch (error) {
-                    showAlert(error.message, 'error');
-                }
-            });
+            wrapper.querySelector('.plugin-run-tests').addEventListener('click', () => window.openPluginTestReport(entry.folder, true));
+            wrapper.querySelector('.plugin-view-tests').addEventListener('click', () => window.openPluginTestReport(entry.folder));
             container.appendChild(wrapper);
         });
     }

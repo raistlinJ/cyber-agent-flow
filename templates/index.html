@@ -2064,13 +2064,26 @@
             </div>
 
     <script src="{{ url_for('static', filename='js/keylogger.js', v=static_asset_version) }}"></script>
-    <dialog id="plugin-test-results-dialog" class="plugin-test-dialog" aria-labelledby="plugin-test-results-title">
+    <dialog id="plugin-review-dialog" class="plugin-test-dialog" aria-labelledby="plugin-review-title">
         <div class="plugin-dialog-heading">
-            <h3 id="plugin-test-results-title">Test Results</h3>
+            <h3 id="plugin-review-title">Review tool files</h3>
             <form method="dialog"><button class="btn btn-secondary">Close</button></form>
         </div>
-        <pre id="plugin-test-results-content"></pre>
+        <pre id="plugin-review-content"></pre>
         <button type="button" id="plugin-tool-approve" class="btn btn-primary" hidden>Approve: files match recommendation</button>
+    </dialog>
+    <dialog id="plugin-test-results-dialog" class="plugin-test-dialog" aria-labelledby="plugin-test-results-title">
+        <div class="plugin-dialog-heading">
+            <h3 id="plugin-test-results-title">Test results</h3>
+            <form method="dialog"><button class="btn btn-secondary">Close</button></form>
+        </div>
+        <p id="plugin-test-summary" role="status"></p>
+        <p id="plugin-test-message" role="status" hidden></p>
+        <div id="plugin-test-cases"></div>
+        <details id="plugin-test-metadata" hidden>
+            <summary>Run details</summary>
+            <dl></dl>
+        </details>
     </dialog>
     <dialog id="plugin-repair-dialog" class="plugin-test-dialog plugin-repair-dialog" aria-labelledby="plugin-repair-title" aria-describedby="plugin-repair-description">
         <div class="plugin-dialog-heading">
@@ -2116,6 +2129,7 @@
     <script src="{{ url_for('static', filename='vendor/marked/marked.umd.js', v=static_asset_version) }}"></script>
     <script src="{{ url_for('static', filename='js/analysis-markdown.js', v=static_asset_version) }}"></script>
     <script src="{{ url_for('static', filename='js/main.js', v=static_asset_version) }}"></script>
+    <script src="{{ url_for('static', filename='js/plugin-test-report.js', v=static_asset_version) }}"></script>
     <script src="{{ url_for('static', filename='js/plugin-repair.js', v=static_asset_version) }}"></script>
     <script src="{{ url_for('static', filename='js/gen-tool-cleanup.js', v=static_asset_version) }}"></script>
     <script src="{{ url_for('static', filename='js/recommendations.js', v=static_asset_version) }}"></script>

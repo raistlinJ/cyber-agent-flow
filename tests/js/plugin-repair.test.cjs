@@ -29,7 +29,8 @@ function harness() {
         posts: [],
         post: async () => ({ job_id: 'turn1' }),
     };
-    const window = {};
+    const reports = [];
+    const window = { openPluginTestReport: (name, start) => reports.push({ name, start }) };
     vm.runInNewContext(readFileSync(join(__dirname, '../../static/js/plugin-repair.js'), 'utf8'), {
         URL, window, document: {
             getElementById: element, createElement: () => new Element(), dispatchEvent() {},
@@ -46,13 +47,13 @@ function harness() {
         },
     });
     ready();
-    return { api, window, element, el: name => element(`plugin-repair-${name}`) };
+    return { api, window, element, reports, el: name => element(`plugin-repair-${name}`) };
 }
 
 const settled = () => new Promise(resolve => setImmediate(resolve));
 
 test('Test is enabled after completion and disabled during prompts and tests', async () => {
-    const { api, window, el } = harness();
+    const { api, window, el, reports } = harness();
     await window.openPluginRepair('hello', 'mcp_tool');
     assert.equal(el('test').disabled, true);
     assert.equal(el('send').disabled, false);
@@ -79,11 +80,12 @@ test('Test is enabled after completion and disabled during prompts and tests', a
     await el('refresh').trigger('click');
     assert.equal(el('test').disabled, false);
     assert.match(el('history').children[0].textContent, /Fixed <literal> greeting/);
-    api.post = async () => { api.state.test_report.status = 'running'; api.state.can_test = false; return { status: 'running' }; };
+    api.state.test_report.status = 'running';
+    api.state.can_test = false;
     el('test').trigger('click');
     assert.equal(el('test').disabled, true);
     await settled();
-    assert.match(api.posts[1].url, /\/hello\/tests$/);
+    assert.deepEqual(reports, [{ name: 'hello', start: true }]);
     assert.equal(el('send').disabled, true);
     api.state.test_report.status = 'failed';
     api.state.can_test = true;

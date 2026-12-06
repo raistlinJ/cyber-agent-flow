@@ -278,6 +278,7 @@ def _static_asset_version() -> str:
         os.path.join(base_dir, 'static', 'js', 'recommendations.js'),
         os.path.join(base_dir, 'static', 'vendor', 'marked', 'marked.umd.js'),
         os.path.join(base_dir, 'static', 'js', 'plugin-repair.js'),
+        os.path.join(base_dir, 'static', 'js', 'plugin-test-report.js'),
         os.path.join(base_dir, 'static', 'js', 'gen-tool-cleanup.js'),
         os.path.join(base_dir, 'static', 'js', 'keylogger.js'),
         os.path.join(base_dir, 'static', 'js', 'watcher.js'),
@@ -2480,7 +2481,7 @@ def validate_generated_artifact(kind, name):
 def _plugin_test_summary(name):
     try:
         report = latest_report(PLUGINS_DIR, name)
-        return {key: value for key, value in report.items() if key != "cases"}
+        return {key: value for key, value in report.items() if key not in {"cases", "case_plan"}}
     except (OSError, ValueError) as exc:
         return {"status": "error", "message": str(exc)}
 
@@ -2512,7 +2513,9 @@ def plugin_tests(name):
                     raise TestBusyError("Wait for the current prompt to finish before testing.")
                 report = _start_plugin_tests(name, "webui")
             return jsonify(report), 202
-        return jsonify(latest_report(PLUGINS_DIR, name))
+        return jsonify(latest_report(PLUGINS_DIR, name, request.args.get("test_id")))
+    except FileNotFoundError:
+        return jsonify({"error": "Test report not found."}), 404
     except TestBusyError as exc:
         return jsonify({"error": str(exc)}), 409
     except (ValueError, OSError) as exc:

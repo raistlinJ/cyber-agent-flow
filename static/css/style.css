@@ -4118,3 +4118,19 @@ body.zen-mode .live-log-viewer {
 .plugin-repair-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; }
 .gen-tool-cleanup-results { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow: auto; }
 @media (max-width: 650px) { .plugin-repair-settings { grid-template-columns: 1fr; } }
+
+#plugin-test-summary { margin: 0.75rem 0; font-weight: 600; }
+#plugin-test-summary[data-status="passed"] { color: #4ade80; }
+#plugin-test-summary:is([data-status="failed"], [data-status="error"]) { color: #fb7185; }
+#plugin-test-message { margin-bottom: 0.75rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+#plugin-test-results-dialog details { border-top: 1px solid var(--panel-border); padding: 0.7rem 0; }
+#plugin-test-results-dialog summary { cursor: pointer; overflow-wrap: anywhere; }
+#plugin-test-results-dialog .plugin-test-status { margin-left: 0.4rem; }
+#plugin-test-results-dialog dl { display: grid; grid-template-columns: minmax(7rem, 10rem) minmax(0, 1fr); gap: 0.4rem 1rem; margin-top: 0.75rem; }
+#plugin-test-results-dialog dt { color: var(--text-secondary); }
+#plugin-test-results-dialog dd { margin: 0; overflow-wrap: anywhere; }
+#plugin-test-results-dialog pre { max-height: 14rem; }
+@media (max-width: 520px) {
+    #plugin-test-results-dialog dl { grid-template-columns: 1fr; }
+    #plugin-test-results-dialog dt:not(:first-child) { margin-top: 0.4rem; }
+}
