@@ -91,7 +91,8 @@ def complete_local_briefs(report, draft):
                 compile_brief(candidate)
                 break
             except ValueError as exc:
-                candidate = draft(block, str(exc))
+                rejected = block[:field.start(1)] + candidate + "\n" + block[field.end():]
+                candidate = draft(rejected, str(exc))
         compile_brief(candidate)
         formatted = json.dumps(parse_brief(candidate), ensure_ascii=False)
         return block[:field.start()] + "- Test Recommendation: " + formatted + "\n" + block[field.end():]

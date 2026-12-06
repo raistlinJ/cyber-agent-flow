@@ -80,7 +80,7 @@ def _load_input(path: Path) -> dict:
     return value
 
 
-def run(input_path: Path, output_path: Path) -> dict:
+def run(input_path: Path, output_path: Path, *, include_trial_helper: bool = True, draft_path: Path | None = None) -> dict:
     value = _load_input(input_path)
     model = value["model"]
     api_key = os.environ.get(model["api_key_env"]) if model["api_key_env"] else None
@@ -103,12 +103,17 @@ def run(input_path: Path, output_path: Path) -> dict:
         import app as caf_app
 
         caf_app.RUNS_DIR = str(root)
+        outputs = ["progress_analysis", "tooling_assets"]
+        if include_trial_helper:
+            outputs.append("trial_helper")
         result = caf_app._perform_llm_analysis(
             value["run_id"],
             "Entire Session",
             ollama_url_override=model["url"],
             model_override=model["name"],
-            analysis_outputs=["progress_analysis", "tooling_assets", "trial_helper"],
+            analysis_outputs=outputs,
+            **({"draft_callback": lambda text: caf_app._atomic_write_text(str(draft_path), text)}
+               if draft_path is not None else {}),
             api_key_override=api_key,
             llm_provider_override=model["provider"],
             ssl_verify_override=model["ssl_verify"],
@@ -120,10 +125,11 @@ def run(input_path: Path, output_path: Path) -> dict:
         "model": {key: model[key] for key in ("provider", "name", "url", "ssl_verify")},
         "completion_path": result.get("completion_path"),
         "analysis": response,
-        "helper": extract_trial_helper(response),
         "input_sha256": hashlib.sha256(input_path.read_bytes()).hexdigest(),
         "analysis_sha256": hashlib.sha256(response.encode()).hexdigest(),
     }
+    if include_trial_helper:
+        payload["helper"] = extract_trial_helper(response)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(output_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as stream:
@@ -135,9 +141,10 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Analyze a completed CAF run and generate a safe rerun helper")
     parser.add_argument("--input", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--brief-only", action="store_true", help="Save analysis and recommendations without requesting a rerun helper")
     args = parser.parse_args(argv)
     try:
-        run(args.input, args.output)
+        run(args.input, args.output, include_trial_helper=not args.brief_only)
         return 0
     except Exception as exc:
         parser.exit(1, f"Post-run analysis failed: {type(exc).__name__}: {exc}\n")

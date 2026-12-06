@@ -29,3 +29,30 @@ Start with the narrowest probe.
 def test_generated_helper_rejects_answer_like_secrets(secret):
     with pytest.raises(ValueError, match="secret material"):
         extract_trial_helper("## Generated Trial Helper\n" + secret)
+
+
+def test_standalone_brief_does_not_depend_on_trial_helper(tmp_path, monkeypatch):
+    import json
+    import sys
+    from pathlib import Path
+    from types import SimpleNamespace
+    from post_run_analysis import run
+
+    def analyze(*args, analysis_outputs, draft_callback, **kwargs):
+        assert analysis_outputs == ["progress_analysis", "tooling_assets"]
+        draft_callback("Original model draft")
+        return {"response": "Recommendations from the model"}
+    monkeypatch.setitem(sys.modules, "app", SimpleNamespace(
+        _perform_llm_analysis=analyze, _atomic_write_text=lambda path, text: Path(path).write_text(text)))
+    source, output = tmp_path / "input.json", tmp_path / "analysis.json"
+    source.write_text(json.dumps({
+        "run_id": "test", "transcript": "Evidence", "annotations": "", "tool_calls": [],
+        "metadata": {}, "model": {"provider": "openai", "name": "fixture", "url": "https://example.invalid",
+                                  "ssl_verify": True, "api_key_env": ""},
+    }))
+    draft = tmp_path / "draft.md"
+    run(source, output, include_trial_helper=False, draft_path=draft)
+    assert draft.read_text() == "Original model draft"
+    saved = json.loads(output.read_text())
+    assert saved["analysis"] == "Recommendations from the model"
+    assert "helper" not in saved

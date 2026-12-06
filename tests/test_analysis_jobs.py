@@ -384,6 +384,8 @@ def test_local_analysis_cases_survive_scaffolding_and_generation(monkeypatch, tm
     bad = report.replace(json.dumps(contract, indent=2), "Check some files.")
     attempts = []
     def draft(block, error):
+        if attempts:
+            assert '../events.txt' in block
         attempts.append(error)
         assert "Name: count_records" in block
         return json.dumps(contract).replace("events.txt", "../events.txt") if len(attempts) == 1 else json.dumps(contract)
@@ -412,3 +414,23 @@ def test_local_analysis_cases_survive_scaffolding_and_generation(monkeypatch, tm
     assert [case["args"] for case in cases] == [["--help"], ["events.txt"], []]
     assert cases[1]["stdout_json"] == {"count": 2}
     assert cases[2]["exit_code"] == 2 and cases[2]["stderr_contains"] == ["required"]
+
+
+@pytest.mark.parametrize('supported', [True, False])
+def test_acceptance_json_mode_and_compatible_server_fallback(monkeypatch, supported):
+    import app
+
+    requests = []
+    def post(url, **kwargs):
+        body = dict(kwargs['json'])
+        requests.append(body)
+        rejected = not supported and 'response_format' in body
+        return types.SimpleNamespace(status_code=400 if rejected else 200, text='unsupported response_format',
+                                     raise_for_status=lambda: None, json=lambda: {'choices': []})
+    monkeypatch.setattr(app.requests, 'post', post)
+    app._analysis_chat_request('openai', 'https://provider.test/v1', None, 'test', [],
+                               options={'json_object': True})
+    assert requests[0]['response_format'] == {'type': 'json_object'}
+    assert len(requests) == (1 if supported else 2)
+    if not supported:
+        assert 'response_format' not in requests[1]
