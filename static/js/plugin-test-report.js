@@ -8,9 +8,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const history = document.getElementById('plugin-test-history');
     const deleteButton = document.getElementById('plugin-test-delete');
     document.getElementById('browse-test-reports').addEventListener('click', () => window.openPluginTestReport(null));
-    history.addEventListener('change', () => {
-        const option = history.selectedOptions[0];
-        if (option?.value) window.openPluginTestReport(option.dataset.tool, false, option.value);
+    document.addEventListener('caf-items-deleted', ({detail}) => {
+        if (detail.includes('report') && dialog.open) window.openPluginTestReport(null);
     });
     let session = 0;
     let timer;
@@ -98,7 +97,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const current = ++session;
         clearTimeout(timer);
         title.textContent = folder ? 'Test results · ' + folder : 'Saved test reports';
-        history.replaceChildren(new Option('Choose a report', ''));
+        document.getElementById('plugin-test-history-panel').open = !folder;
         deleteButton.hidden = true;
         deleteButton.disabled = false;
         summary.textContent = start ? 'Starting the test run…' : 'Loading test results…';
@@ -119,12 +118,17 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (!response.ok) throw new Error('Could not load saved reports.');
                 const {reports} = await response.json();
                 if (!active()) return;
-                for (const report of reports) {
-                    const option = new Option(report.tool + ' · ' + report.test_id, report.test_id);
-                    option.dataset.tool = report.tool;
-                    history.add(option);
-                    option.selected = report.tool === folder && report.test_id === id;
-                }
+                history.replaceChildren(...reports.map(report => {
+                    const row = document.createElement('div');
+                    row.className = 'bulk-report-row';
+                    row.innerHTML = window.bulkDeleteChoice('report', report.tool, report.test_id);
+                    const view = node('button', 'View report');
+                    view.type = 'button';
+                    view.className = 'btn btn-secondary btn-compact';
+                    view.onclick = () => window.openPluginTestReport(report.tool, false, report.test_id);
+                    row.append(view);
+                    return row;
+                }));
                 if (!folder) summary.textContent = reports.length ? 'Choose a saved report.' : 'No saved reports.';
             } catch (error) {
                 if (active()) showMessage(error.message);

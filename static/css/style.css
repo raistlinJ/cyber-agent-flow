@@ -4126,3 +4126,13 @@ body.zen-mode .live-log-viewer {
     #plugin-test-results-dialog dl { grid-template-columns: 1fr; }
     #plugin-test-results-dialog dt:not(:first-child) { margin-top: 0.4rem; }
 }
+
+.bulk-toolbar, .bulk-report-row { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem 1rem; margin-block: 0.6rem; }
+.bulk-toolbar [role="status"] { white-space: pre-line; overflow-wrap: anywhere; }
+.bulk-choice { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; cursor: pointer; }
+.bulk-choice input { flex: none; width: auto; margin: 0; }
+.bulk-report-row { justify-content: space-between; }
+.bulk-report-row label { overflow-wrap: anywhere; min-width: 0; }
+.bulk-report-list, #bulk-delete-confirm ul { max-height: 40vh; overflow: auto; }
+#bulk-delete-confirm p, #bulk-delete-confirm ul { margin-block: 1rem; }
+#bulk-delete-confirm ul { padding-left: 1.5rem; overflow-wrap: anywhere; }

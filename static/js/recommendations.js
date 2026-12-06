@@ -120,6 +120,7 @@
         if (job.output) {
             return `<button type="button" class="btn btn-secondary recommendation-view-artifact"
                 data-kind="${escapeHtml(job.output.kind)}" data-name="${escapeHtml(job.output.name)}">View artifact</button>
+                ${window.bulkDeleteChoice('artifact', job.output.kind, job.output.name)}
                 <button type="button" class="btn btn-secondary recommendation-delete-artifact"
                     data-kind="${escapeHtml(job.output.kind)}" data-name="${escapeHtml(job.output.name)}">Delete artifact</button>`;
         }
@@ -134,7 +135,7 @@
         return kind === 'mcp_tool' || piDocumentKinds.has(kind);
     }
 
-    function renderAssetRow(asset, kind) {
+    function renderAssetRow(asset, kind, runId, analysisId) {
         const { job } = asset;
         const supported = supportsRecommendation(asset, kind);
         const eligible = supported && generationTrackingReady && !job?.output && job?.status !== 'running';
@@ -161,6 +162,8 @@
                         ? '<div class="recommendation-hint">A generated tool remains pending until its files and tests are reviewed against this recommendation.</div>' : ''}
                 </div>
                 <div class="recommendation-action-row">
+                    ${window.bulkDeleteChoice('recommendation', runId, analysisId, asset.name, asset.brief_sha256)}
+                    ${job ? window.bulkDeleteChoice('tracking', runId, job.job_id) : ''}
                     ${renderTrackingAction(job)}
                     <button type="button" class="btn btn-secondary recommendation-remove"
                         data-name="${escapeHtml(asset.name)}" data-digest="${escapeHtml(asset.brief_sha256)}">Delete recommendation</button>
@@ -171,7 +174,7 @@
         `;
     }
 
-    function renderAssetSection(kind, assets) {
+    function renderAssetSection(kind, assets, runId, analysisId) {
         return `
             <section class="recommendation-section">
                 <details class="config-collapse" data-artifact-group="${escapeHtml(kind)}" open>
@@ -180,7 +183,7 @@
                         <i class="ph ph-caret-down collapse-caret"></i>
                     </summary>
                     <div class="recommendation-details-body">
-                        ${assets.map(asset => renderAssetRow(asset, kind)).join('')}
+                        ${assets.map(asset => renderAssetRow(asset, kind, runId, analysisId)).join('')}
                     </div>
                 </details>
             </section>
@@ -210,7 +213,7 @@
         const assetSections = assets?.length
             ? Object.entries(splitAssetsByKind(assetsWithJobs))
                 .filter(([, group]) => group.length)
-                .map(([kind, group]) => renderAssetSection(kind, group))
+                .map(([kind, group]) => renderAssetSection(kind, group, runId, analysis?.job_id || ''))
                 .join('')
             : `<p class="recommendation-hint">${assets ? 'No suggested artifacts in this analysis.' : 'Could not load suggested artifacts. Use Refresh to try again.'}</p>`;
         return `
@@ -222,6 +225,7 @@
                             ? escapeHtml([analysis.start_time && new Date(analysis.start_time).toLocaleString(), analysis.model, analysis.job_id].filter(Boolean).join(' · '))
                             : 'Earlier session artifacts · source analysis unavailable'}</span>
                     </span>
+                    ${analysis ? window.bulkDeleteChoice('analysis', analysis.job_id) : ''}
                     <i class="ph ph-caret-down recommendation-session-chevron" aria-hidden="true"></i>
                 </summary>
                 <div class="recommendation-session-body">
@@ -247,7 +251,7 @@
                                 <strong>${escapeHtml(job.asset_name)} · ${escapeHtml(artifactTypes[job.kind].label)}</strong>
                                 <div class="artifact-tracking-detail">${renderTracking(job)}</div>
                             </div>
-                            <div class="recommendation-action-row">${renderTrackingAction(job)}
+                            <div class="recommendation-action-row">${window.bulkDeleteChoice('tracking', runId, job.job_id)}${renderTrackingAction(job)}
                                 <button type="button" class="btn btn-secondary tracking-remove" data-job-id="${escapeHtml(job.job_id)}" ${job.status === 'running' ? 'disabled' : ''}>Remove job from list</button>
                             </div>
                         </div>`).join('')}
@@ -277,6 +281,7 @@
                             ${job.start_time ? `<time datetime="${escapeHtml(job.start_time)}">${escapeHtml(new Date(job.start_time).toLocaleString())}</time>` : ''}
                         </div>
                     </div>
+                    ${window.bulkDeleteChoice('analysis', job.job_id)}
                     <div class="recommendation-session-chevron">
                         <i class="ph ph-caret-down"></i>
                     </div>
@@ -677,6 +682,11 @@
     $('recommendations-refresh-btn').addEventListener('click', refreshRecommendationsView);
     $('nav-recommendations-btn').addEventListener('click', refreshRecommendationsView);
     document.addEventListener('artifact-generation-changed', () => void refreshArtifactTracking());
+    document.addEventListener('caf-items-deleted', ({detail}) => {
+        if (detail.some(type => ['analysis', 'recommendation', 'tracking', 'artifact', 'report'].includes(type))) {
+            window.refreshAfterChecklistChange();
+        }
+    });
     window.refreshAfterChecklistChange = async () => {
         if (refreshRequest) await refreshRequest;
         await refreshRecommendationsView();

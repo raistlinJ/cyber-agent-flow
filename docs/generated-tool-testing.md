@@ -47,7 +47,7 @@ failure messages. **Run details** shows timestamps, the Docker image, and the te
 artifact fingerprint. **View Results** reopens the latest report. **Outdated** means the artifact or its test
 files have changed since the report was produced.
 
-Open **Configuration → Artifacts → Saved test reports** to choose a specific run, including runs for previously deleted tools. **Delete this report** removes the selected report after confirmation. Deleting the latest report or the report used for approval clears that tool’s approval.
+Open **Configuration → Artifacts → Saved test reports** to choose a specific run, including runs for previously deleted tools. Use the checkboxes and **Delete selected** for multiple reports, or **Delete this report** for the open report. Both operations require confirmation. Deleting the latest report or the report used for approval clears that tool’s approval.
 
 Reports persist at `plugins/test_results/<tool_folder>/<test_id>.json`, separate from
 the generated artifact so regeneration does not erase history. CLI and WebUI use the

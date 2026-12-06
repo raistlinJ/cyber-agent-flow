@@ -4636,6 +4636,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             <div class="job-title">Analysis: ${job.run_id}</div>
                         </div>
                         <div class="job-card-controls">
+                            ${window.bulkDeleteChoice('analysis', job.job_id)}
                             <div class="job-status-badge ${statusClass}">
                                 <i class="ph ${statusIcon}"></i>
                                 <span>${job.status}</span>
@@ -5242,6 +5243,10 @@ document.addEventListener('DOMContentLoaded', () => {
     // ---------------------------------------------------------------
     let _pluginsCache = { mcp_tools: [], playbooks: [], artifacts: [] };
     let pluginTestRefreshTimer = null;
+    document.addEventListener('caf-items-deleted', ({detail}) => {
+        if (detail.includes('analysis')) loadAnalysisJobs();
+        if (detail.includes('artifact') || detail.includes('report')) loadPluginsIntoConfig();
+    });
     document.addEventListener('plugin-artifact-updated', () => loadPluginsIntoConfig());
 
     async function loadPluginsIntoConfig() {
@@ -5345,6 +5350,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <button type="button" class="btn btn-secondary btn-compact plugin-view-tests" ${report.test_id ? '' : 'disabled'}>View Results</button>
                     <button type="button" class="btn btn-secondary btn-compact plugin-review-files">Review Files</button>
                     <button type="button" class="btn btn-secondary btn-compact plugin-continue">Ask Pi or edit</button>
+                    ${window.bulkDeleteChoice('artifact', 'mcp_tool', entry.folder)}
                     <button type="button" class="btn btn-secondary btn-compact artifact-delete">Delete artifact</button>
                 </div>
                 ${report.message ? `<p class="input-hint">${escapeHtml(report.message)}</p>` : ''}
@@ -5403,16 +5409,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
         _pluginsCache.playbooks.forEach(entry => {
             const description = entry.preview || 'Markdown playbook — a shortcut/approach that worked in a prior engagement.';
-            const wrapper = document.createElement('label');
-            wrapper.className = 'checkbox-container plugin-playbook-item';
+            const wrapper = document.createElement('div');
+            wrapper.className = 'plugin-playbook-item';
             wrapper.dataset.artifactKind = 'playbook';
             wrapper.dataset.artifactName = entry.name;
             wrapper.tabIndex = -1;
             wrapper.innerHTML = `
-                <input type="checkbox" class="plugin-playbook-checkbox" data-plugin-name="${escapeHtml(entry.name || '')}">
+                <label class="checkbox-container"><input type="checkbox" class="plugin-playbook-checkbox" data-plugin-name="${escapeHtml(entry.name || '')}">
                 <span><strong>${escapeHtml(entry.name || 'unnamed_playbook')}</strong>
                     <p class="input-hint" style="margin-top:0.3rem;">${escapeHtml(description)}</p>
-                </span>
+                </span></label>
+                ${window.bulkDeleteChoice('artifact', 'playbook', entry.name)}
             `;
             wrapper.querySelector('input').checked = checked.has(entry.name);
             container.appendChild(wrapper);
@@ -5442,6 +5449,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <a class="btn btn-secondary btn-compact" href="${base}/download">Download ZIP</a>
                     <button type="button" class="btn btn-secondary btn-compact document-validate">Validate</button>
                     ${piDocumentKinds.has(entry.kind) ? '<button type="button" class="btn btn-secondary btn-compact document-continue">Ask Pi or edit</button>' : ''}
+                    ${window.bulkDeleteChoice('artifact', entry.kind, entry.name)}
                     <button type="button" class="btn btn-secondary btn-compact artifact-delete">Delete artifact</button>
                 </div>${report.message ? `<p class="input-hint">${escapeHtml(report.message)}</p>` : ''}`;
             row.querySelector('.artifact-delete').addEventListener('click', () => deleteLibraryArtifact(entry.kind, entry.name));

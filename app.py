@@ -281,6 +281,7 @@ def _static_asset_version() -> str:
         os.path.join(base_dir, 'static', 'vendor', 'marked', 'marked.umd.js'),
         os.path.join(base_dir, 'static', 'js', 'plugin-repair.js'),
         os.path.join(base_dir, 'static', 'js', 'plugin-test-report.js'),
+        os.path.join(base_dir, 'static', 'js', 'bulk-delete.js'),
         os.path.join(base_dir, 'static', 'js', 'gen-tool-cleanup.js'),
         os.path.join(base_dir, 'static', 'js', 'keylogger.js'),
         os.path.join(base_dir, 'static', 'js', 'watcher.js'),

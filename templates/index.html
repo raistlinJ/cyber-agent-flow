@@ -1,3 +1,10 @@
+{% macro delete_toolbar(list_id) -%}
+<div class="bulk-toolbar" data-delete-toolbar="{{ list_id }}">
+    <label class="bulk-choice"><input type="checkbox" disabled> Select all for deletion</label>
+    <button class="btn btn-secondary btn-compact" type="button" disabled>Delete selected</button>
+    <span role="status"></span>
+</div>
+{%- endmacro %}
 <!DOCTYPE html>
 <html lang="en">
 
@@ -527,6 +534,7 @@
                                 </div>
                                 <p class="input-hint" style="margin-bottom: 1rem;">Artifacts created from analysis jobs. Tools have container tests; documents, skills, and templates have format validation. Preview, download, or continue editing an artifact below. Enable tools and playbooks separately for live sessions.</p>
 
+                                {{ delete_toolbar("config-plugins-panel") }}
                                 <button type="button" id="browse-test-reports" class="btn btn-secondary btn-compact">Saved test reports</button>
                                 <details class="config-collapse">
                                     <summary><span>Generated tool test cleanup</span><i class="ph ph-caret-down collapse-caret"></i></summary>
@@ -777,6 +785,7 @@
 
                     <div id="analysis-jobs-summary" class="analysis-jobs-summary"></div>
 
+                    {{ delete_toolbar("analysis-jobs-list") }}
                     <div id="analysis-jobs-list" class="sessions-list">
                         <!-- Job cards will be injected here -->
                         <div class="empty-state">
@@ -997,10 +1006,12 @@
                     </div>
                     <div id="recommendations-empty-state" class="empty-state" role="status" hidden></div>
                     <div id="recommendations-analysis-panel" role="tabpanel" aria-labelledby="recommendations-analysis-tab" tabindex="0">
-                        <div id="recommendations-list" class="sessions-list"></div>
+                        {{ delete_toolbar("recommendations-list") }}
+                    <div id="recommendations-list" class="sessions-list"></div>
                     </div>
                     <div id="recommendations-generation-panel" role="tabpanel" aria-labelledby="recommendations-generation-tab" tabindex="0" hidden>
-                        <div id="recommendations-generation-list" class="sessions-list"></div>
+                        {{ delete_toolbar("recommendations-generation-list") }}
+                    <div id="recommendations-generation-list" class="sessions-list"></div>
                     </div>
                 </div>
 
@@ -2073,13 +2084,25 @@
         <pre id="plugin-review-content"></pre>
         <button type="button" id="plugin-tool-approve" class="btn btn-primary" hidden>Approve: files match recommendation</button>
     </dialog>
+    <dialog id="bulk-delete-confirm" class="plugin-test-dialog" aria-labelledby="bulk-delete-title">
+        <h3 id="bulk-delete-title">Delete selected items?</h3>
+        <p></p>
+        <ul></ul>
+        <form method="dialog" class="plugin-repair-actions">
+            <button type="submit" value="cancel" class="btn btn-secondary" autofocus>Cancel</button>
+            <button type="submit" value="delete" class="btn btn-primary">Delete selected items</button>
+        </form>
+    </dialog>
     <dialog id="plugin-test-results-dialog" class="plugin-test-dialog" aria-labelledby="plugin-test-results-title">
         <div class="plugin-dialog-heading">
             <h3 id="plugin-test-results-title">Test results</h3>
             <form method="dialog"><button class="btn btn-secondary">Close</button></form>
         </div>
-        <label for="plugin-test-history">Saved reports</label>
-        <select id="plugin-test-history"></select>
+        <details id="plugin-test-history-panel">
+            <summary>Saved reports</summary>
+            {{ delete_toolbar("plugin-test-history") }}
+            <div id="plugin-test-history" class="bulk-report-list"></div>
+        </details>
         <p id="plugin-test-summary" role="status"></p>
         <p id="plugin-test-message" role="status" hidden></p>
         <div id="plugin-test-cases"></div>
@@ -2132,6 +2155,7 @@
     <script id="artifact-type-catalog" type="application/json">{{ artifact_types | tojson }}</script>
     <script src="{{ url_for('static', filename='vendor/marked/marked.umd.js', v=static_asset_version) }}"></script>
     <script src="{{ url_for('static', filename='js/analysis-markdown.js', v=static_asset_version) }}"></script>
+    <script src="{{ url_for('static', filename='js/bulk-delete.js', v=static_asset_version) }}"></script>
     <script src="{{ url_for('static', filename='js/main.js', v=static_asset_version) }}"></script>
     <script src="{{ url_for('static', filename='js/plugin-test-report.js', v=static_asset_version) }}"></script>
     <script src="{{ url_for('static', filename='js/plugin-repair.js', v=static_asset_version) }}"></script>
