@@ -2960,9 +2960,9 @@ document.addEventListener('DOMContentLoaded', () => {
             try { toolsConfig = JSON.parse(toolsJsonArea.value); }
             catch (e) { showAlert('Invalid JSON formatting in kali_tools.json editor.', 'error'); return; }
 
-            // Merge checked generated plugin MCP tools alongside the hand-configured ones.
-            document.querySelectorAll('.plugin-mcp-tool-checkbox:checked').forEach(cb => {
-                const folder = cb.dataset.pluginFolder;
+            // Include generated tools selected for this session.
+            document.querySelectorAll('.plugin-session-toggle[aria-pressed="true"]').forEach(button => {
+                const folder = button.dataset.pluginFolder;
                 const entry = (_pluginsCache.mcp_tools || []).find(p => p.folder === folder);
                 if (entry && entry.review?.status === 'approved' && entry.manifest && entry.manifest.name) {
                     toolsConfig.tools.push(entry.manifest);
@@ -5313,7 +5313,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const emptyState = document.getElementById('plugin-mcp-tools-empty');
         if (!container || !emptyState) return;
 
-        const checked = new Set(Array.from(container.querySelectorAll('.plugin-mcp-tool-checkbox:checked'), el => el.dataset.pluginFolder));
+        const sessionTools = new Set(Array.from(container.querySelectorAll('.plugin-session-toggle[aria-pressed="true"]'), el => el.dataset.pluginFolder));
         container.querySelectorAll('.plugin-tool-item').forEach(el => el.remove());
 
         if (!_pluginsCache.mcp_tools.length) {
@@ -5336,27 +5336,30 @@ document.addEventListener('DOMContentLoaded', () => {
             wrapper.dataset.artifactName = entry.folder;
             wrapper.tabIndex = -1;
             wrapper.innerHTML = `
-                <label class="checkbox-container">
-                    <input type="checkbox" class="plugin-mcp-tool-checkbox" data-plugin-folder="${escapeHtml(entry.folder || '')}" ${approved ? '' : 'disabled'}>
-                    <span><strong>${escapeHtml(name)}</strong>
-                        <p class="input-hint" style="margin-top:0.3rem;">${escapeHtml(description)}</p>
-                        <p class="input-hint">Output: ${escapeHtml(entry.path || '')} · Capability: ${escapeHtml(manifest.capability || 'legacy')} · Requires: ${escapeHtml((manifest.requires_commands || []).join(', ') || 'Python only')} · Review: ${approved ? 'Approved' : escapeHtml(entry.review?.status || 'Pending')}</p>
-                        ${entry.review?.missing_commands?.length ? `<p class="input-hint">Missing on this host: ${escapeHtml(entry.review.missing_commands.join(', '))}</p>` : ''}
-                    </span>
-                </label>
+                <div>
+                    <label class="bulk-choice" title="Select for deletion">
+                        ${window.bulkDeleteCheckbox('artifact', 'mcp_tool', entry.folder)}
+                        <strong>${escapeHtml(name)}</strong>
+                    </label>
+                    <p class="input-hint" style="margin-top:0.3rem;">${escapeHtml(description)}</p>
+                    <p class="input-hint">Output: ${escapeHtml(entry.path || '')} · Capability: ${escapeHtml(manifest.capability || 'legacy')} · Requires: ${escapeHtml((manifest.requires_commands || []).join(', ') || 'Python only')} · Review: ${approved ? 'Approved' : escapeHtml(entry.review?.status || 'Pending')}</p>
+                    ${entry.review?.missing_commands?.length ? `<p class="input-hint">Missing on this host: ${escapeHtml(entry.review.missing_commands.join(', '))}</p>` : ''}
+                </div>
                 <div class="plugin-test-actions">
                     <span class="plugin-test-status" data-status="${escapeHtml(state)}">${escapeHtml(labels[state] || state)}</span>
                     <button type="button" class="btn btn-secondary btn-compact plugin-run-tests" ${report.status === 'running' ? 'disabled' : ''}>Run Tests</button>
                     <button type="button" class="btn btn-secondary btn-compact plugin-view-tests" ${report.test_id ? '' : 'disabled'}>View Results</button>
                     <button type="button" class="btn btn-secondary btn-compact plugin-review-files">Review Files</button>
                     <button type="button" class="btn btn-secondary btn-compact plugin-continue">Ask Pi or edit</button>
-                    ${window.bulkDeleteChoice('artifact', 'mcp_tool', entry.folder)}
-                    <button type="button" class="btn btn-secondary btn-compact artifact-delete">Delete artifact</button>
+                    <button type="button" class="btn btn-secondary btn-compact plugin-session-toggle" data-plugin-folder="${escapeHtml(entry.folder || '')}"
+                        aria-pressed="${approved && sessionTools.has(entry.folder)}" ${approved ? '' : 'disabled title="Review and approve this tool to use it in a session"'}>Use in session</button>
                 </div>
                 ${report.message ? `<p class="input-hint">${escapeHtml(report.message)}</p>` : ''}
             `;
-            wrapper.querySelector('input').checked = approved && checked.has(entry.folder);
-            wrapper.querySelector('.artifact-delete').addEventListener('click', () => deleteLibraryArtifact('mcp_tool', entry.folder));
+            const sessionToggle = wrapper.querySelector('.plugin-session-toggle');
+            sessionToggle.addEventListener('click', () => {
+                sessionToggle.setAttribute('aria-pressed', String(sessionToggle.getAttribute('aria-pressed') !== 'true'));
+            });
             wrapper.querySelector('.plugin-continue').addEventListener('click', () => window.openPluginRepair(entry.folder, 'mcp_tool'));
             wrapper.querySelector('.plugin-review-files').addEventListener('click', async () => {
                 try {

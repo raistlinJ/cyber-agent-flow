@@ -16,11 +16,15 @@
         }
     }
 
+    function checkbox(...item) {
+        return `<input type="checkbox" data-bulk-item="${enc(JSON.stringify(item))}"
+            aria-label="Select for deletion: ${esc(describe(item))}">`;
+    }
+    window.bulkDeleteCheckbox = checkbox;
+
     function choice(type, ...parts) {
-        const item = [type, ...parts];
         const label = type === 'report' ? parts.join(' · ') : 'Select ' + names[type];
-        return `<label class="bulk-choice"><input type="checkbox" data-bulk-item="${enc(JSON.stringify(item))}"
-            aria-label="Select for deletion: ${esc(describe(item))}"> ${esc(label)}</label>`;
+        return `<label class="bulk-choice">${checkbox(type, ...parts)} ${esc(label)}</label>`;
     }
     window.bulkDeleteChoice = choice;
 

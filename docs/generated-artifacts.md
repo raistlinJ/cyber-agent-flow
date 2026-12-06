@@ -14,12 +14,11 @@ Each completed analysis has its own checklist in **Recommendations → Artifact 
 
 Use **Delete recommendation** to remove one brief from its checklist. **Delete analysis** removes the selected analysis, its Markdown export, and its checklist. Both actions preserve generated artifacts, the source session, and generation records. **Remove job from list** hides an individual job from generation tracking.
 
-To remove multiple items, check the deletion boxes in the relevant list and click **Delete selected**. The confirmation lists each item and what removing it does. A failed deletion leaves that item selected for retry. Tool enablement and recommendation generation use separate checkboxes.
+To remove one or more items, check their deletion boxes and click **Delete selected**. The confirmation lists each item and what removing it does. A failed deletion leaves that item selected for retry.
 
 ## Library and storage
 
-Open **Configuration → Artifacts** to see generated output. Tools and playbooks can
-be enabled for live sessions. **Documents & Reusable Assets** provides **Preview**,
+Open **Configuration → Artifacts** to see generated output. Under **Generated MCP Tools**, the checkbox beside each name selects the tool for deletion. Toggle **Use in session** to include an approved tool in the next session. Playbooks can also be enabled for live sessions. **Documents & Reusable Assets** provides **Preview**,
 **Download ZIP**, **Validate**, and **Ask Pi or edit** for document formats.
 The preview displays source text without executing or rendering generated HTML. **Delete artifact** removes the selected library files and their current approval or validation after confirmation. The source analysis, generation jobs, and Docker test reports are retained.
 
