@@ -2961,13 +2961,12 @@ document.addEventListener('DOMContentLoaded', () => {
             catch (e) { showAlert('Invalid JSON formatting in kali_tools.json editor.', 'error'); return; }
 
             // Include generated tools selected for this session.
-            document.querySelectorAll('.plugin-session-toggle[aria-pressed="true"]').forEach(button => {
-                const folder = button.dataset.pluginFolder;
+            for (const folder of selectedSessionArtifacts('plugin-mcp-tools-list')) {
                 const entry = (_pluginsCache.mcp_tools || []).find(p => p.folder === folder);
                 if (entry && entry.review?.status === 'approved' && entry.manifest && entry.manifest.name) {
                     toolsConfig.tools.push(entry.manifest);
                 }
-            });
+            }
 
             if (!Array.isArray(toolsConfig.tools) || toolsConfig.tools.length === 0) {
                 showAlert('Select at least one Kali tool before starting a native session.', 'error');
@@ -2975,12 +2974,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             enabledToolGuides = selectedToolGuides();
 
-            // Checked generated playbooks — separate from enabled_tool_guides,
-            // since playbooks aren't tied to a specific connected MCP tool.
-            document.querySelectorAll('.plugin-playbook-checkbox:checked').forEach(cb => {
-                const name = cb.dataset.pluginName;
-                if (name) enabledPlaybooks.push(name);
-            });
+            enabledPlaybooks = selectedSessionArtifacts('plugin-playbooks-list');
         }
 
         if (!model || !command) return;
@@ -4631,12 +4625,12 @@ document.addEventListener('DOMContentLoaded', () => {
             return `
                 <div class="job-card">
                     <div class="job-header">
+                        ${window.bulkDeleteCheckbox('analysis', job.job_id)}
                         <div class="job-info">
                             <div class="job-id">${job.job_id}</div>
                             <div class="job-title">Analysis: ${job.run_id}</div>
                         </div>
                         <div class="job-card-controls">
-                            ${window.bulkDeleteChoice('analysis', job.job_id)}
                             <div class="job-status-badge ${statusClass}">
                                 <i class="ph ${statusIcon}"></i>
                                 <span>${job.status}</span>
@@ -5287,33 +5281,31 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     window.openArtifactInLibrary = openArtifactInLibrary;
 
-    async function deleteLibraryArtifact(kind, name) {
-        const base = `/api/artifacts/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`;
-        try {
-            const detailUrl = kind === 'mcp_tool' ? `/api/plugins/mcp-tools/${encodeURIComponent(name)}/files` : base;
-            const detail = await fetch(detailUrl, {cache: 'no-store'});
-            const artifact = await detail.json();
-            if (!detail.ok) throw new Error(artifact.error || 'Unable to load artifact.');
-            if (!confirm(`Delete ${name} from the artifact library? This removes its generated files. The analysis and generation history will remain available.`)) return;
-            const response = await fetch(base, { method: 'DELETE', headers: { 'If-Match': `"${artifact.artifact_sha256}"` } });
-            const result = await response.json();
-            if (!response.ok) throw new Error(result.error || 'Unable to delete artifact.');
-            document.dispatchEvent(new Event('artifact-generation-changed'));
-            await loadPluginsIntoConfig();
-            showAlert(`Deleted ${name} from the artifact library.`, 'success');
-        } catch (error) {
-            showAlert(error.message, 'error');
-        }
+    function selectedSessionArtifacts(listId) {
+        const selected = document.getElementById(listId).querySelectorAll('.plugin-session-toggle[aria-pressed="true"]');
+        return Array.from(selected, button => button.closest('[data-artifact-name]').dataset.artifactName);
     }
 
-    window.deleteLibraryArtifact = deleteLibraryArtifact;
+    function addSessionToggle(row, pressed, enabled = true) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-secondary btn-compact plugin-session-toggle';
+        button.textContent = 'Use in session';
+        button.disabled = !enabled;
+        if (!enabled) button.title = 'Review and approve this tool to use it in a session';
+        button.setAttribute('aria-pressed', String(enabled && pressed));
+        button.addEventListener('click', () => {
+            button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true'));
+        });
+        row.querySelector('.plugin-test-actions').append(button);
+    }
 
     function renderPluginMcpTools() {
         const container = document.getElementById('plugin-mcp-tools-list');
         const emptyState = document.getElementById('plugin-mcp-tools-empty');
         if (!container || !emptyState) return;
 
-        const sessionTools = new Set(Array.from(container.querySelectorAll('.plugin-session-toggle[aria-pressed="true"]'), el => el.dataset.pluginFolder));
+        const sessionTools = new Set(selectedSessionArtifacts(container.id));
         container.querySelectorAll('.plugin-tool-item').forEach(el => el.remove());
 
         if (!_pluginsCache.mcp_tools.length) {
@@ -5337,10 +5329,7 @@ document.addEventListener('DOMContentLoaded', () => {
             wrapper.tabIndex = -1;
             wrapper.innerHTML = `
                 <div>
-                    <label class="bulk-choice" title="Select for deletion">
-                        ${window.bulkDeleteCheckbox('artifact', 'mcp_tool', entry.folder)}
-                        <strong>${escapeHtml(name)}</strong>
-                    </label>
+                    ${window.bulkDeleteTitle(name, 'artifact', 'mcp_tool', entry.folder)}
                     <p class="input-hint" style="margin-top:0.3rem;">${escapeHtml(description)}</p>
                     <p class="input-hint">Output: ${escapeHtml(entry.path || '')} · Capability: ${escapeHtml(manifest.capability || 'legacy')} · Requires: ${escapeHtml((manifest.requires_commands || []).join(', ') || 'Python only')} · Review: ${approved ? 'Approved' : escapeHtml(entry.review?.status || 'Pending')}</p>
                     ${entry.review?.missing_commands?.length ? `<p class="input-hint">Missing on this host: ${escapeHtml(entry.review.missing_commands.join(', '))}</p>` : ''}
@@ -5351,15 +5340,10 @@ document.addEventListener('DOMContentLoaded', () => {
                     <button type="button" class="btn btn-secondary btn-compact plugin-view-tests" ${report.test_id ? '' : 'disabled'}>View Results</button>
                     <button type="button" class="btn btn-secondary btn-compact plugin-review-files">Review Files</button>
                     <button type="button" class="btn btn-secondary btn-compact plugin-continue">Ask Pi or edit</button>
-                    <button type="button" class="btn btn-secondary btn-compact plugin-session-toggle" data-plugin-folder="${escapeHtml(entry.folder || '')}"
-                        aria-pressed="${approved && sessionTools.has(entry.folder)}" ${approved ? '' : 'disabled title="Review and approve this tool to use it in a session"'}>Use in session</button>
                 </div>
                 ${report.message ? `<p class="input-hint">${escapeHtml(report.message)}</p>` : ''}
             `;
-            const sessionToggle = wrapper.querySelector('.plugin-session-toggle');
-            sessionToggle.addEventListener('click', () => {
-                sessionToggle.setAttribute('aria-pressed', String(sessionToggle.getAttribute('aria-pressed') !== 'true'));
-            });
+            addSessionToggle(wrapper, sessionTools.has(entry.folder), approved);
             wrapper.querySelector('.plugin-continue').addEventListener('click', () => window.openPluginRepair(entry.folder, 'mcp_tool'));
             wrapper.querySelector('.plugin-review-files').addEventListener('click', async () => {
                 try {
@@ -5401,94 +5385,92 @@ document.addEventListener('DOMContentLoaded', () => {
         const emptyState = document.getElementById('plugin-playbooks-empty');
         if (!container || !emptyState) return;
 
-        const checked = new Set(Array.from(container.querySelectorAll('.plugin-playbook-checkbox:checked'), el => el.dataset.pluginName));
+        const selected = new Set(selectedSessionArtifacts(container.id));
         container.querySelectorAll('.plugin-playbook-item').forEach(el => el.remove());
-
-        if (!_pluginsCache.playbooks.length) {
-            emptyState.style.display = '';
-            return;
+        emptyState.hidden = _pluginsCache.playbooks.length > 0;
+        const documents = new Map(_pluginsCache.artifacts.filter(entry => entry.kind === 'playbook')
+            .map(entry => [entry.name, entry]));
+        for (const playbook of _pluginsCache.playbooks) {
+            const row = document.createElement('div');
+            row.className = 'plugin-playbook-item';
+            row.dataset.artifactKind = 'playbook';
+            row.dataset.artifactName = playbook.name;
+            row.tabIndex = -1;
+            row.innerHTML = `${window.bulkDeleteTitle(playbook.name, 'artifact', 'playbook', playbook.name)}
+                <p class="input-hint">${escapeHtml(playbook.preview || '')}</p>
+                <div class="plugin-test-actions"></div>`;
+            const entry = documents.get(playbook.name);
+            if (entry) addDocumentActions(row, entry);
+            addSessionToggle(row, selected.has(playbook.name));
+            container.appendChild(row);
         }
-        emptyState.style.display = 'none';
-
-        _pluginsCache.playbooks.forEach(entry => {
-            const description = entry.preview || 'Markdown playbook — a shortcut/approach that worked in a prior engagement.';
-            const wrapper = document.createElement('div');
-            wrapper.className = 'plugin-playbook-item';
-            wrapper.dataset.artifactKind = 'playbook';
-            wrapper.dataset.artifactName = entry.name;
-            wrapper.tabIndex = -1;
-            wrapper.innerHTML = `
-                <label class="checkbox-container"><input type="checkbox" class="plugin-playbook-checkbox" data-plugin-name="${escapeHtml(entry.name || '')}">
-                <span><strong>${escapeHtml(entry.name || 'unnamed_playbook')}</strong>
-                    <p class="input-hint" style="margin-top:0.3rem;">${escapeHtml(description)}</p>
-                </span></label>
-                ${window.bulkDeleteChoice('artifact', 'playbook', entry.name)}
-            `;
-            wrapper.querySelector('input').checked = checked.has(entry.name);
-            container.appendChild(wrapper);
-        });
     }
 
     function renderGeneratedDocuments() {
         const container = document.getElementById('generated-document-list');
+        const playbooks = new Set(_pluginsCache.playbooks.map(entry => entry.name));
+        const documents = _pluginsCache.artifacts.filter(entry => entry.kind !== 'playbook' || !playbooks.has(entry.name));
         container.replaceChildren();
-        if (!_pluginsCache.artifacts.length) {
+        if (!documents.length) {
             container.textContent = 'No document artifacts yet. Choose Create artifact on a completed analysis.';
             return;
         }
-        for (const entry of _pluginsCache.artifacts) {
+        for (const entry of documents) {
             const row = document.createElement('div');
             row.className = 'plugin-document-item';
             row.dataset.artifactKind = entry.kind;
             row.dataset.artifactName = entry.name;
             row.tabIndex = -1;
-            const base = `/api/artifacts/${encodeURIComponent(entry.kind)}/${encodeURIComponent(entry.name)}`;
-            const report = entry.validation || {};
-            row.innerHTML = `<strong>${escapeHtml(entry.name)}</strong> <span class="input-hint">${escapeHtml(entry.label)}</span>
-                <p class="input-hint">${escapeHtml(entry.files.join(', '))}</p>
-                <div class="plugin-test-actions">
-                    <span class="plugin-test-status" data-status="${escapeHtml(report.outdated ? 'outdated' : report.status)}">${escapeHtml(report.outdated ? 'Validation outdated' : `Validation: ${report.status || 'not checked'}`)}</span>
-                    <button type="button" class="btn btn-secondary btn-compact document-preview">Preview</button>
-                    <a class="btn btn-secondary btn-compact" href="${base}/download">Download ZIP</a>
-                    <button type="button" class="btn btn-secondary btn-compact document-validate">Validate</button>
-                    ${piDocumentKinds.has(entry.kind) ? '<button type="button" class="btn btn-secondary btn-compact document-continue">Ask Pi or edit</button>' : ''}
-                    ${window.bulkDeleteChoice('artifact', entry.kind, entry.name)}
-                    <button type="button" class="btn btn-secondary btn-compact artifact-delete">Delete artifact</button>
-                </div>${report.message ? `<p class="input-hint">${escapeHtml(report.message)}</p>` : ''}`;
-            row.querySelector('.artifact-delete').addEventListener('click', () => deleteLibraryArtifact(entry.kind, entry.name));
-            row.querySelector('.document-continue')?.addEventListener('click', () => window.openPluginRepair(entry.name, entry.kind));
-            row.querySelector('.document-validate').addEventListener('click', async event => {
-                event.currentTarget.disabled = true;
-                try {
-                    const response = await fetch(`${base}/validate`, { method: 'POST' });
-                    const result = await response.json();
-                    if (!response.ok) throw new Error(result.error || 'Validation failed.');
-                    showAlert(result.message || `Validation ${result.status}.`, result.status === 'passed' ? 'success' : 'error');
-                } catch (error) { showAlert(error.message, 'error'); }
-                finally { await loadPluginsIntoConfig(); }
-            });
-            row.querySelector('.document-preview').addEventListener('click', async () => {
-                try {
-                    const response = await fetch(base);
-                    const result = await response.json();
-                    if (!response.ok) throw new Error(result.error || 'Unable to preview artifact.');
-                    const select = document.getElementById('generated-document-files');
-                    select.replaceChildren();
-                    Object.keys(result.files).sort().forEach(name => {
-                        const option = document.createElement('option');
-                        option.value = name;
-                        option.textContent = name;
-                        select.appendChild(option);
-                    });
-                    const showFile = () => { document.getElementById('generated-document-content').textContent = result.files[select.value]; };
-                    select.onchange = showFile;
-                    showFile();
-                    document.getElementById('generated-document-title').textContent = `${entry.label}: ${entry.name}`;
-                    document.getElementById('generated-document-dialog').showModal();
-                } catch (error) { showAlert(error.message, 'error'); }
-            });
+            row.innerHTML = `${window.bulkDeleteTitle(entry.name, 'artifact', entry.kind, entry.name)}
+                <span class="input-hint">${escapeHtml(entry.label)}</span>
+                <div class="plugin-test-actions"></div>`;
+            addDocumentActions(row, entry);
             container.appendChild(row);
         }
+    }
+
+    function addDocumentActions(row, entry) {
+        const base = `/api/artifacts/${encodeURIComponent(entry.kind)}/${encodeURIComponent(entry.name)}`;
+        const report = entry.validation || {};
+        const actions = row.querySelector('.plugin-test-actions');
+        actions.insertAdjacentHTML('beforebegin', `<p class="input-hint">${escapeHtml(entry.files.join(', '))}</p>`);
+        actions.innerHTML = `<span class="plugin-test-status" data-status="${escapeHtml(report.outdated ? 'outdated' : report.status)}">${escapeHtml(report.outdated ? 'Validation outdated' : `Validation: ${report.status || 'not checked'}`)}</span>
+            <button type="button" class="btn btn-secondary btn-compact document-preview">Preview</button>
+            <a class="btn btn-secondary btn-compact" href="${base}/download">Download ZIP</a>
+            <button type="button" class="btn btn-secondary btn-compact document-validate">Validate</button>
+            ${piDocumentKinds.has(entry.kind) ? '<button type="button" class="btn btn-secondary btn-compact document-continue">Ask Pi or edit</button>' : ''}`;
+        if (report.message) actions.insertAdjacentHTML('afterend', `<p class="input-hint">${escapeHtml(report.message)}</p>`);
+        row.querySelector('.document-continue')?.addEventListener('click', () => window.openPluginRepair(entry.name, entry.kind));
+        row.querySelector('.document-validate').addEventListener('click', async event => {
+            event.currentTarget.disabled = true;
+            try {
+                const response = await fetch(`${base}/validate`, { method: 'POST' });
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.error || 'Validation failed.');
+                showAlert(result.message || `Validation ${result.status}.`, result.status === 'passed' ? 'success' : 'error');
+            } catch (error) { showAlert(error.message, 'error'); }
+            finally { await loadPluginsIntoConfig(); }
+        });
+        row.querySelector('.document-preview').addEventListener('click', async () => {
+            try {
+                const response = await fetch(base);
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.error || 'Unable to preview artifact.');
+                const select = document.getElementById('generated-document-files');
+                select.replaceChildren();
+                Object.keys(result.files).sort().forEach(name => {
+                    const option = document.createElement('option');
+                    option.value = name;
+                    option.textContent = name;
+                    select.appendChild(option);
+                });
+                const showFile = () => { document.getElementById('generated-document-content').textContent = result.files[select.value]; };
+                select.onchange = showFile;
+                showFile();
+                document.getElementById('generated-document-title').textContent = `${entry.label}: ${entry.name}`;
+                document.getElementById('generated-document-dialog').showModal();
+            } catch (error) { showAlert(error.message, 'error'); }
+        });
     }
 
     document.getElementById('plugins-refresh-btn')?.addEventListener('click', loadPluginsIntoConfig);

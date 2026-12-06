@@ -111,24 +111,26 @@
         return `
             ${badge}
             ${detail ? `<span class="recommendation-hint">${escapeHtml(detail)}</span>` : ''}
-            ${job?.output ? `<code class="artifact-output-path">${escapeHtml(job.output.path)}</code>` : ''}
         `;
     }
 
-    function renderTrackingAction(job) {
-        if (!job) return '';
-        if (job.output) {
-            return `<button type="button" class="btn btn-secondary recommendation-view-artifact"
-                data-kind="${escapeHtml(job.output.kind)}" data-name="${escapeHtml(job.output.name)}">View artifact</button>
-                ${window.bulkDeleteChoice('artifact', job.output.kind, job.output.name)}
-                <button type="button" class="btn btn-secondary recommendation-delete-artifact"
-                    data-kind="${escapeHtml(job.output.kind)}" data-name="${escapeHtml(job.output.name)}">Delete artifact</button>`;
-        }
-        if (job.status === 'running') {
-            return `<button type="button" class="btn btn-secondary recommendation-view-progress"
-                data-job-id="${escapeHtml(job.job_id)}">View progress</button>`;
-        }
-        return '';
+    function renderJobRows(job, runId, title, removable = false) {
+        return `<div class="artifact-tracking-row">
+            ${window.bulkDeleteTitle(title, 'tracking', runId, job.job_id)}
+            <div class="artifact-tracking-detail">${renderTracking(job)}</div>
+            <div class="recommendation-action-row">
+                ${job.status === 'running' ? `<button type="button" class="btn btn-secondary recommendation-view-progress"
+                    data-job-id="${escapeHtml(job.job_id)}">View progress</button>` : ''}
+                ${removable ? `<button type="button" class="btn btn-secondary tracking-remove"
+                    data-job-id="${escapeHtml(job.job_id)}" ${job.status === 'running' ? 'disabled' : ''}>Remove job from list</button>` : ''}
+            </div>
+        </div>
+        ${job.output ? `<div class="artifact-tracking-row">
+            ${window.bulkDeleteTitle(`Artifact · ${job.output.name}`, 'artifact', job.output.kind, job.output.name)}
+            <div class="artifact-tracking-detail"><code class="artifact-output-path">${escapeHtml(job.output.path)}</code></div>
+            <div class="recommendation-action-row"><button type="button" class="btn btn-secondary recommendation-view-artifact"
+                data-kind="${escapeHtml(job.output.kind)}" data-name="${escapeHtml(job.output.name)}">View artifact</button></div>
+        </div>` : ''}`;
     }
 
     function supportsRecommendation(asset, kind = asset.kind || (/playbook/i.test(asset.meta?.type || '') ? 'playbook' : 'mcp_tool')) {
@@ -142,11 +144,8 @@
         return `
             <div class="recommendation-details-top" style="border-top: 1px solid var(--panel-border); padding-top: 0.6rem; margin-top: 0.6rem;">
                 <div class="recommendation-details-main">
-                    <label class="recommendation-check">
-                        <input type="checkbox" class="recommendation-asset-checkbox" value="${escapeHtml(asset.name)}" data-kind="${escapeHtml(kind)}" ${eligible ? '' : 'disabled'}>
-                        <strong>${escapeHtml(asset.name)}</strong>
-                    </label>
-                    <div class="artifact-tracking-detail">${renderTracking(job)}</div>
+                    ${window.bulkDeleteTitle(asset.name, 'recommendation', runId, analysisId, asset.name, asset.brief_sha256)}
+                    ${job ? '' : `<div class="artifact-tracking-detail">${renderTracking(job)}</div>`}
                     ${kind === 'mcp_tool' && !asset.meta.build && !asset.meta.test
                         ? '<span class="recommendation-hint">Review the saved brief and generated fixtures carefully; this older analysis lacks explicit build and test lines.</span>' : ''}
                     <div class="recommendation-detail-row">
@@ -162,15 +161,15 @@
                         ? '<div class="recommendation-hint">A generated tool remains pending until its files and tests are reviewed against this recommendation.</div>' : ''}
                 </div>
                 <div class="recommendation-action-row">
-                    ${window.bulkDeleteChoice('recommendation', runId, analysisId, asset.name, asset.brief_sha256)}
-                    ${job ? window.bulkDeleteChoice('tracking', runId, job.job_id) : ''}
-                    ${renderTrackingAction(job)}
                     <button type="button" class="btn btn-secondary recommendation-remove"
                         data-name="${escapeHtml(asset.name)}" data-digest="${escapeHtml(asset.brief_sha256)}">Delete recommendation</button>
-                    ${eligible ? `<button type="button" class="btn btn-secondary recommendation-review-btn"
+                    ${eligible ? `<button type="button" class="btn btn-secondary recommendation-select-review"
+                        value="${escapeHtml(asset.name)}" data-kind="${escapeHtml(kind)}" aria-pressed="false">Select for review</button>
+                        <button type="button" class="btn btn-secondary recommendation-review-btn"
                         aria-label="Review ${escapeHtml(asset.name)}">${job ? 'Review retry' : 'Review'}</button>` : ''}
                 </div>
             </div>
+            ${job ? renderJobRows(job, runId, `Generation job · ${job.job_id}`) : ''}
         `;
     }
 
@@ -219,13 +218,13 @@
         return `
             <details class="recommendation-session-card" data-card-key="${escapeHtml(key)}" data-run-id="${escapeHtml(runId)}" data-analysis-id="${escapeHtml(analysis?.job_id)}" ${open ? 'open' : ''}>
                 <summary class="recommendation-session-summary">
+                    ${analysis ? window.bulkDeleteCheckbox('analysis', analysis.job_id) : ''}
                     <span class="session-card-left">
                         <strong class="session-run-id">${escapeHtml(runId)}</strong>
                         <span class="session-meta">${analysis
                             ? escapeHtml([analysis.start_time && new Date(analysis.start_time).toLocaleString(), analysis.model, analysis.job_id].filter(Boolean).join(' · '))
                             : 'Earlier session artifacts · source analysis unavailable'}</span>
                     </span>
-                    ${analysis ? window.bulkDeleteChoice('analysis', analysis.job_id) : ''}
                     <i class="ph ph-caret-down recommendation-session-chevron" aria-hidden="true"></i>
                 </summary>
                 <div class="recommendation-session-body">
@@ -246,15 +245,8 @@
                     ${!analysis && !assets?.length ? '' : assetSections}
                     ${otherArtifacts.length ? `<section class="recommendation-section">
                         <h3>Other artifact jobs</h3>
-                        ${otherArtifacts.map(job => `<div class="recommendation-details-top artifact-tracking-row">
-                            <div class="recommendation-details-main">
-                                <strong>${escapeHtml(job.asset_name)} · ${escapeHtml(artifactTypes[job.kind].label)}</strong>
-                                <div class="artifact-tracking-detail">${renderTracking(job)}</div>
-                            </div>
-                            <div class="recommendation-action-row">${window.bulkDeleteChoice('tracking', runId, job.job_id)}${renderTrackingAction(job)}
-                                <button type="button" class="btn btn-secondary tracking-remove" data-job-id="${escapeHtml(job.job_id)}" ${job.status === 'running' ? 'disabled' : ''}>Remove job from list</button>
-                            </div>
-                        </div>`).join('')}
+                        ${otherArtifacts.map(job => renderJobRows(job, runId,
+                            `${job.asset_name} · ${artifactTypes[job.kind].label}`, true)).join('')}
                     </section>` : ''}
                     ${analysis ? `<div class="recommendation-toolbar recommendation-custom-actions">
                         <button type="button" class="btn btn-secondary recommendation-create-custom">Create custom artifact</button>
@@ -273,6 +265,7 @@
         return `
             <details class="recommendation-session-card" data-job-id="${escapeHtml(job.job_id)}">
                 <summary class="recommendation-session-summary">
+                    ${window.bulkDeleteCheckbox('analysis', job.job_id)}
                     <div class="session-card-left">
                         <div class="session-run-id">(${escapeHtml(runLabel)})</div>
                         <div class="session-meta">
@@ -281,7 +274,6 @@
                             ${job.start_time ? `<time datetime="${escapeHtml(job.start_time)}">${escapeHtml(new Date(job.start_time).toLocaleString())}</time>` : ''}
                         </div>
                     </div>
-                    ${window.bulkDeleteChoice('analysis', job.job_id)}
                     <div class="recommendation-session-chevron">
                         <i class="ph ph-caret-down"></i>
                     </div>
@@ -459,9 +451,6 @@
                 finally { button.disabled = false; }
             });
         }
-        for (const button of card.querySelectorAll('.recommendation-delete-artifact')) {
-            button.addEventListener('click', () => window.deleteLibraryArtifact(button.dataset.kind, button.dataset.name));
-        }
         for (const button of card.querySelectorAll('.recommendation-view-artifact')) {
             button.addEventListener('click', () => window.openArtifactInLibrary(button.dataset.kind, button.dataset.name));
         }
@@ -474,13 +463,13 @@
         const selectAll = card.querySelector('.recommendation-select-all');
         if (!selectAll) return;
 
-        const rows = [...card.querySelectorAll('.recommendation-asset-checkbox:not(:disabled)')];
+        const rows = [...card.querySelectorAll('.recommendation-select-review')];
         const reviewSelected = card.querySelector('.recommendation-review-selected');
         const selectionStatus = card.querySelector('.recommendation-selection-status');
         const assetsByName = new Map(assets.map(asset => [asset.name, asset]));
 
         function syncSelection() {
-            const count = rows.filter(row => row.checked).length;
+            const count = rows.filter(row => row.getAttribute('aria-pressed') === 'true').length;
             selectAll.disabled = rows.length === 0;
             selectAll.checked = count > 0 && count === rows.length;
             selectAll.indeterminate = count > 0 && !selectAll.checked;
@@ -498,18 +487,21 @@
         }
 
         for (const row of rows) {
-            row.addEventListener('change', syncSelection);
+            row.addEventListener('click', () => {
+                row.setAttribute('aria-pressed', String(row.getAttribute('aria-pressed') !== 'true'));
+                syncSelection();
+            });
             row.closest('.recommendation-details-top').querySelector('.recommendation-review-btn')
                 .addEventListener('click', () => review(row));
         }
 
         selectAll.addEventListener('change', () => {
-            for (const row of rows) row.checked = selectAll.checked;
+            for (const row of rows) row.setAttribute('aria-pressed', String(selectAll.checked));
             syncSelection();
         });
 
         reviewSelected.addEventListener('click', () => {
-            const next = rows.find(row => row.checked);
+            const next = rows.find(row => row.getAttribute('aria-pressed') === 'true');
             if (next) review(next);
         });
 
@@ -556,10 +548,10 @@
                 for (const group of card.querySelectorAll('[data-artifact-group]')) {
                     group.open = groups.get(group.dataset.artifactGroup) ?? true;
                 }
-                const selected = new Set([...previous.querySelectorAll('.recommendation-asset-checkbox:checked')]
+                const selected = new Set([...previous.querySelectorAll('.recommendation-select-review[aria-pressed="true"]')]
                     .map(row => row.value));
-                for (const row of card.querySelectorAll('.recommendation-asset-checkbox:not(:disabled)')) {
-                    row.checked = selected.has(row.value);
+                for (const row of card.querySelectorAll('.recommendation-select-review')) {
+                    row.setAttribute('aria-pressed', String(selected.has(row.value)));
                 }
             }
             bindGenerationCard(card, cards.get(card.dataset.cardKey));

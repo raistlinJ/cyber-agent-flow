@@ -18,9 +18,9 @@ To remove one or more items, check their deletion boxes and click **Delete selec
 
 ## Library and storage
 
-Open **Configuration → Artifacts** to see generated output. Under **Generated MCP Tools**, the checkbox beside each name selects the tool for deletion. Toggle **Use in session** to include an approved tool in the next session. Playbooks can also be enabled for live sessions. **Documents & Reusable Assets** provides **Preview**,
-**Download ZIP**, **Validate**, and **Ask Pi or edit** for document formats.
-The preview displays source text without executing or rendering generated HTML. **Delete artifact** removes the selected library files and their current approval or validation after confirmation. The source analysis, generation jobs, and Docker test reports are retained.
+Open **Configuration → Artifacts** to see generated output. Each item has a deletion checkbox at the top left. Toggle **Use in session** on an approved MCP tool or a playbook to include it in the next session. Playbooks appear once under **Markdown Playbooks**, with their document actions alongside the session button.
+
+Playbooks and documents support **Preview**, **Download ZIP**, **Validate**, and **Ask Pi or edit** for supported formats. The preview displays source text. Confirming **Delete selected** removes the selected library files and their current approval or validation. CAF keeps the source analysis, generation jobs, and Docker test reports.
 
 Storage locations:
 

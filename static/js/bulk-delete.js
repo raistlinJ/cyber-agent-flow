@@ -1,8 +1,6 @@
 (() => {
     'use strict';
 
-    const names = {analysis: 'analysis', recommendation: 'recommendation', tracking: 'tracking entry',
-        artifact: 'artifact', report: 'report'};
     const enc = encodeURIComponent;
     const esc = text => String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
@@ -18,15 +16,12 @@
 
     function checkbox(...item) {
         return `<input type="checkbox" data-bulk-item="${enc(JSON.stringify(item))}"
-            aria-label="Select for deletion: ${esc(describe(item))}">`;
+            title="Select for deletion" aria-label="Select for deletion: ${esc(describe(item))}">`;
     }
     window.bulkDeleteCheckbox = checkbox;
 
-    function choice(type, ...parts) {
-        const label = type === 'report' ? parts.join(' · ') : 'Select ' + names[type];
-        return `<label class="bulk-choice">${checkbox(type, ...parts)} ${esc(label)}</label>`;
-    }
-    window.bulkDeleteChoice = choice;
+    window.bulkDeleteTitle = (title, ...item) =>
+        `<label class="bulk-choice" title="Select for deletion">${checkbox(...item)} <strong>${esc(title)}</strong></label>`;
 
     async function request(url, options) {
         const res = await fetch(url, options);
