@@ -220,3 +220,46 @@ def test_generation_prompt_supports_multiple_tool_capabilities():
     assert "local_files" in generation.TOOL_PROMPT
     assert "host_commands" in generation.TOOL_PROMPT
     assert "network" in generation.TOOL_PROMPT
+
+
+@pytest.mark.parametrize("kind", ["markdown", "playbook", "mcp_tool"])
+def test_delete_library_artifact_is_scoped_and_revision_checked(document_app, kind):
+    import gen_tool_tests
+    app, _ = document_app
+    client = app.app.test_client()
+    name = "temporary_sample"
+    target = Path(app._plugin_target_path(kind, name))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    root = Path(app.PLUGINS_DIR)
+    sibling = target.parent / "other"
+    sibling.write_text("keep")
+    if kind == "mcp_tool":
+        target.mkdir()
+        (target / "manifest.json").write_text(json.dumps({"name": name}))
+        sidecar = root / "reviews" / f"{name}.json"
+    elif kind == "playbook":
+        target.write_text("# Notes")
+        sidecar = target.with_name(f"{name}.PROVENANCE.md")
+    else:
+        target.mkdir()
+        (target / "document.md").write_text("# Sample")
+        sidecar = root / "validation_results" / kind / f"{name}.json"
+    sidecar.parent.mkdir(parents=True, exist_ok=True)
+    sidecar.write_text("{}")
+    api = f"/api/artifacts/{kind}/{name}"
+    detail = client.get(f"/api/plugins/mcp-tools/{name}/files" if kind == "mcp_tool" else api)
+    headers = {"If-Match": '"' + detail.json["artifact_sha256"] + '"'}
+    assert client.delete(api, headers={"If-Match": '"stale"'}).status_code == 412
+    app._plugin_generation_targets.add(str(target))
+    assert client.delete(api, headers=headers).status_code == 409
+    app._plugin_generation_targets.clear()
+    if kind == "mcp_tool":
+        run = gen_tool_tests.TestRun(root, name)
+        assert client.delete(api, headers=headers).status_code == 409
+        run.finish("canceled")
+    assert target.exists() and sidecar.exists()
+    assert client.delete(api, headers=headers).status_code == 200
+    assert not target.exists() and not sidecar.exists()
+    assert sibling.read_text() == "keep"
+    if kind == "mcp_tool":
+        assert run.path.exists()

@@ -1,6 +1,8 @@
 """Storage and validation reports for generated text/document artifacts."""
 import hashlib
 import json
+import os
+import tempfile
 from pathlib import Path
 import re
 
@@ -80,3 +82,29 @@ def list_documents(plugins_dir):
             except (OSError, ValueError):
                 continue
     return entries
+
+
+def remove_library_files(plugins_dir, kind, name, target):
+    """Withdraw the artifact and its current approval/validation as one library operation."""
+    root = Path(plugins_dir)
+    sidecars = [root / "reviews" / f"{name}.json"] if kind == "mcp_tool" else [
+        root / "validation_results" / kind / f"{name}.json"]
+    if kind == "playbook":
+        sidecars.append(target.with_name(f"{name}.PROVENANCE.md"))
+    paths = [*sidecars, target]
+    for path in paths:
+        if path.is_symlink() or path.resolve() != root.resolve() / path.relative_to(root):
+            raise ValueError("Artifact path must remain inside the library.")
+    with tempfile.TemporaryDirectory(prefix=".removing-", dir=root) as staging:
+        moved = []
+        try:
+            for index, path in enumerate(paths):
+                if path != target and not path.exists():
+                    continue
+                staged = Path(staging) / str(index)
+                os.replace(path, staged)
+                moved.append((staged, path))
+        except OSError:
+            for staged, path in reversed(moved):
+                os.replace(staged, path)
+            raise

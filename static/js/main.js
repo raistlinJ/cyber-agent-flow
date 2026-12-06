@@ -4993,7 +4993,8 @@ document.addEventListener('DOMContentLoaded', () => {
             showAlert('This artifact format is unavailable.', 'error');
             return;
         }
-        _activeAssetConfig = { assetName, runId, kind, analysisJobId: meta.analysisJobId || null };
+        _activeAssetConfig = { assetName, runId, kind, analysisJobId: meta.analysisJobId || null,
+            recommendationAnalysisId: meta.recommendationAnalysisId || null };
         document.getElementById('asset-kind-select').value = _activeAssetConfig.kind;
         assetNameInput.value = assetName;
         assetNameInput.readOnly = !meta.analysisJobId;
@@ -5269,6 +5270,25 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     window.openArtifactInLibrary = openArtifactInLibrary;
 
+    async function deleteLibraryArtifact(kind, name) {
+        const base = `/api/artifacts/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`;
+        try {
+            const detailUrl = kind === 'mcp_tool' ? `/api/plugins/mcp-tools/${encodeURIComponent(name)}/files` : base;
+            const detail = await fetch(detailUrl, {cache: 'no-store'});
+            const artifact = await detail.json();
+            if (!detail.ok) throw new Error(artifact.error || 'Unable to load artifact.');
+            if (!confirm(`Delete ${name} from the artifact library? This removes its generated files. The analysis and generation history will remain available.`)) return;
+            const response = await fetch(base, { method: 'DELETE', headers: { 'If-Match': `"${artifact.artifact_sha256}"` } });
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error || 'Unable to delete artifact.');
+            document.dispatchEvent(new Event('artifact-generation-changed'));
+            await loadPluginsIntoConfig();
+            showAlert(`Deleted ${name} from the artifact library.`, 'success');
+        } catch (error) {
+            showAlert(error.message, 'error');
+        }
+    }
+
     function renderPluginMcpTools() {
         const container = document.getElementById('plugin-mcp-tools-list');
         const emptyState = document.getElementById('plugin-mcp-tools-empty');
@@ -5311,10 +5331,12 @@ document.addEventListener('DOMContentLoaded', () => {
                     <button type="button" class="btn btn-secondary btn-compact plugin-view-tests" ${report.test_id ? '' : 'disabled'}>View Results</button>
                     <button type="button" class="btn btn-secondary btn-compact plugin-review-files">Review Files</button>
                     <button type="button" class="btn btn-secondary btn-compact plugin-continue">Ask Pi or edit</button>
+                    <button type="button" class="btn btn-secondary btn-compact artifact-delete">Delete artifact</button>
                 </div>
                 ${report.message ? `<p class="input-hint">${escapeHtml(report.message)}</p>` : ''}
             `;
             wrapper.querySelector('input').checked = approved && checked.has(entry.folder);
+            wrapper.querySelector('.artifact-delete').addEventListener('click', () => deleteLibraryArtifact('mcp_tool', entry.folder));
             wrapper.querySelector('.plugin-continue').addEventListener('click', () => window.openPluginRepair(entry.folder, 'mcp_tool'));
             wrapper.querySelector('.plugin-review-files').addEventListener('click', async () => {
                 try {
@@ -5406,7 +5428,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     <a class="btn btn-secondary btn-compact" href="${base}/download">Download ZIP</a>
                     <button type="button" class="btn btn-secondary btn-compact document-validate">Validate</button>
                     ${piDocumentKinds.has(entry.kind) ? '<button type="button" class="btn btn-secondary btn-compact document-continue">Ask Pi or edit</button>' : ''}
+                    <button type="button" class="btn btn-secondary btn-compact artifact-delete">Delete artifact</button>
                 </div>${report.message ? `<p class="input-hint">${escapeHtml(report.message)}</p>` : ''}`;
+            row.querySelector('.artifact-delete').addEventListener('click', () => deleteLibraryArtifact(entry.kind, entry.name));
             row.querySelector('.document-continue')?.addEventListener('click', () => window.openPluginRepair(entry.name, entry.kind));
             row.querySelector('.document-validate').addEventListener('click', async event => {
                 event.currentTarget.disabled = true;
@@ -5450,7 +5474,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (assetGenerationPending || updateAssetGenerateState()) return;
         const artifactName = assetNameInput.value.trim();
         const model = assetModel.value;
-        const { runId, kind, analysisJobId } = _activeAssetConfig;
+        const { runId, kind, analysisJobId, recommendationAnalysisId } = _activeAssetConfig;
         assetGenerationPending = true;
         updateAssetGenerateState();
         let generationError = '';
@@ -5463,6 +5487,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     run_id: runId,
                     asset_name: artifactName,
                     analysis_job_id: analysisJobId,
+                    recommendation_analysis_id: recommendationAnalysisId,
                     instructions: document.getElementById('asset-instructions-input').value,
                     kind,
                     provider: assetProvider.value,

@@ -1,6 +1,6 @@
 # Generating reusable artifacts from analysis
 
-Open **Recommendations → Artifact Generation** and choose **Create custom artifact** or review a document recommendation. Choose its format, name, provider, endpoint, and model. Pi returns a file bundle that CAF validates and saves with the source session and generation record.
+Each completed analysis has its own checklist in **Recommendations → Artifact Generation**. Use **Open Artifact Generation** on an analysis to go straight to its briefs and generation jobs. Older session items with no identifiable source appear separately. Within a checklist, choose **Create custom artifact** or review a document recommendation. Choose its format, name, provider, endpoint, and model. Pi returns a file bundle that CAF validates and saves with the source session and generation record.
 
 | Type | Generated files | Checks |
 | --- | --- | --- |
@@ -17,7 +17,7 @@ Open **Recommendations → Artifact Generation** and choose **Create custom arti
 Open **Configuration → Artifacts** to see generated output. Tools and playbooks can
 be enabled for live sessions. **Documents & Reusable Assets** provides **Preview**,
 **Download ZIP**, **Validate**, and **Ask Pi or edit** for document formats.
-The preview displays source text without executing or rendering generated HTML.
+The preview displays source text without executing or rendering generated HTML. **Delete artifact** removes the selected library files and their current approval or validation after confirmation. The source analysis, generation jobs, and Docker test reports are retained.
 
 Storage locations:
 

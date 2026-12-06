@@ -129,17 +129,22 @@ def latest_report(plugins_dir, name, test_id=None):
     return report
 
 
+def acquire_test_lock(folder):
+    folder.mkdir(parents=True, exist_ok=True)
+    lock = open(folder / ".lock", "a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError as exc:
+        lock.close()
+        raise TestBusyError("Tests are already running for this tool.") from exc
+    return lock
+
+
 class TestRun:
     def __init__(self, plugins_dir, name, trigger="manual"):
         self.artifact = tool_path(plugins_dir, name)
         folder = Path(plugins_dir) / "test_results" / name
-        folder.mkdir(parents=True, exist_ok=True)
-        self.lock = open(folder / ".lock", "a")
-        try:
-            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            self.lock.close()
-            raise TestBusyError("Tests are already running for this tool.") from exc
+        self.lock = acquire_test_lock(folder)
         try:
             self.report = {"test_id": datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f") + "_" + uuid.uuid4().hex[:8],
                            "tool": name, "status": "running", "trigger": trigger, "started_at": timestamp(),

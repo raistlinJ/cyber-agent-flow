@@ -398,3 +398,31 @@ def test_atomic_job_write_preserves_previous_record_on_failure(monkeypatch, tmp_
         app._atomic_write_text(str(path), '{"status":"success"}')
     assert json.loads(path.read_text()) == {"status": "running"}
     assert list(tmp_path.iterdir()) == [path]
+
+
+def test_recommendations_use_the_selected_analysis_brief(generation_app, monkeypatch):
+    app = generation_app
+    monkeypatch.setattr(app, "_analysis_jobs", {})
+    # Both analyses recommend the same filename with different requirements.
+    for job_id, instruction in [("earlier", "Count all records"), ("later", "Count only warnings")]:
+        response = ("- Type: markdown document\n- Name: record_notes\n- Problem: repeated manual work\n"
+                    "- Expected Gain: one summary\n- AI Scaffolding Details: " + instruction)
+        record = {"job_id": job_id, "run_id": "run_test", "status": "success", "response": response}
+        app._write_analysis_job_record("run_test", job_id, record)
+        app._create_scaffolding_from_analysis("run_test", response)
+    client = app.app.test_client()
+    url = "/api/sessions/run_test/scaffolding"
+    early, = client.get(url, query_string={"analysis_job_id": "earlier"}).json["assets"]
+    late, = client.get(url, query_string={"analysis_job_id": "later"}).json["assets"]
+    assert early["name"] == late["name"] and early["brief_sha256"] != late["brief_sha256"]
+    assert "Count all records" in early["prompt_content"] and "Count only warnings" in late["prompt_content"]
+    assert client.get("/api/sessions/other/scaffolding?analysis_job_id=earlier").status_code == 400
+    payload = {"run_id": "run_test", "asset_name": "record_notes", "kind": "markdown", "model": "test-model",
+               "recommendation_analysis_id": "earlier"}
+    assert client.post("/api/scaffolding/generate", json={**payload, "asset_name": "missing"}).status_code == 404
+    started = client.post("/api/scaffolding/generate", json=payload)
+    assert started.status_code == 200, started.json
+    record = app._plugin_jobs[started.json["job_id"]]
+    assert record["generation_messages"][-1]["content"] == early["prompt_content"]
+    job, = client.get("/api/plugins/generation-summary").json["jobs"]
+    assert job["analysis_job_id"] == "earlier" and not job["custom"]

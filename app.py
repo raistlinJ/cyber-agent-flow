@@ -1,5 +1,7 @@
 from flask import Flask, render_template, request, jsonify, abort, Response, send_file
+from contextlib import nullcontext
 import io
+import hashlib
 import zipfile
 import requests
 import os
@@ -18,7 +20,7 @@ import tempfile
 from datetime import datetime, timezone
 from timestamp_utils import now_timestamp
 from durable_event_store import DurableEventStore
-from gen_tool_tests import TestRun, TestBusyError, latest_report, tool_path, fingerprint
+from gen_tool_tests import TestRun, TestBusyError, latest_report, tool_path, fingerprint, acquire_test_lock
 from local_acceptance import GUIDANCE as LOCAL_ACCEPTANCE_GUIDANCE, compile_brief, complete_local_briefs
 from tool_review import approve_tool, review_status, validate_selected_tools
 from pi_generation import (GenerationCancelled, PI_ARTIFACT_KINDS, generate_artifact, normalize_endpoint,
@@ -26,7 +28,7 @@ from pi_generation import (GenerationCancelled, PI_ARTIFACT_KINDS, generate_arti
 from pathlib import Path
 from tool_config import session_tools_path, validate_tools
 from artifact_catalog import ARTIFACT_TYPES, DOCUMENT_KINDS, infer_kind
-from artifact_store import document_path, read_document, document_fingerprint, validate_document, validation_report, list_documents
+from artifact_store import document_path, read_document, document_fingerprint, validate_document, validation_report, list_documents, remove_library_files
 from gen_tool_test_runtime import cleanup_resources, RuntimeBusyError
 
 try:
@@ -2006,6 +2008,7 @@ def session_start():
             _session_state["loop"] = loop
             _session_state["queue"] = event_queue
             _session_state["status"] = "starting"
+            _session_state["tool_names"] = {t["name"] for t in (tools_config or {}).get("tools", [])}
             _session_state["run_id"] = run_id
             _session_state["ollama_url"] = ollama_url
             _session_state["model"] = model
@@ -2382,10 +2385,32 @@ def session_isess_close():
         app.logger.error(f"Error closing isess {session_id}: {e}")
         return jsonify({'success': False, 'error': str(e)}), 500
 
+def _scaffold_asset(name, prompt):
+    return {"name": name, "prompt_content": prompt, "kind": _infer_plugin_kind(None, prompt),
+            "brief_sha256": hashlib.sha256(prompt.encode()).hexdigest()}
+
+
+def _analysis_source(run_id, job_id):
+    _validate_filename(job_id)
+    with _analysis_lock:
+        analysis = dict(_analysis_jobs.get(job_id) or {})
+    analysis = analysis or _load_analysis_job_record(job_id)
+    if not analysis or analysis.get("run_id") != run_id or analysis.get("status") != "success":
+        raise ValueError("A successful analysis job from this session is required.")
+    return analysis.get("response") or analysis.get("result") or ""
+
+
 @app.route('/api/sessions/<run_id>/scaffolding', methods=['GET'])
 def get_session_scaffolding(run_id):
     """List generated scaffolding assets for a specific session."""
     _validate_run_id(run_id)
+    analysis_id = request.args.get("analysis_job_id")
+    if analysis_id is not None:
+        try:
+            briefs = _analysis_briefs(_analysis_source(run_id, analysis_id))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify({"success": True, "assets": [_scaffold_asset(n, p) for n, p in briefs.items()]})
     scaffolding_dir = os.path.join(RUNS_DIR, run_id, "scaffolding")
     assets = []
 
@@ -2397,11 +2422,7 @@ def get_session_scaffolding(run_id):
                 with open(prompt_path, 'r') as f:
                     prompt_content = f.read()
 
-                assets.append({
-                    "name": entry,
-                    "prompt_content": prompt_content,
-                    "kind": _infer_plugin_kind(None, prompt_content),
-                })
+                assets.append(_scaffold_asset(entry, prompt_content))
 
     return jsonify({"success": True, "assets": assets})
 
@@ -2443,7 +2464,37 @@ def artifact_detail(kind, name):
     try:
         path = document_path(PLUGINS_DIR, kind, name)
         return jsonify({"kind": kind, "name": name, "files": read_document(path, kind),
+                        "artifact_sha256": document_fingerprint(path, kind),
                         "validation": validation_report(PLUGINS_DIR, kind, name)})
+    except (OSError, ValueError) as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@app.delete('/api/artifacts/<kind>/<name>')
+def delete_generated_artifact(kind, name):
+    try:
+        with _plugin_jobs_lock:
+            tool = kind == "mcp_tool"
+            target = tool_path(PLUGINS_DIR, name) if tool else document_path(PLUGINS_DIR, kind, name)
+            if target.resolve() != Path(PLUGINS_DIR).resolve() / target.relative_to(PLUGINS_DIR):
+                raise ValueError("Artifact path must remain inside the library.")
+            if os.path.abspath(target) in _plugin_generation_targets:
+                return jsonify({"error": "This artifact is being generated or edited."}), 409
+            with _session_lock:
+                if (tool and _session_state["status"] in {"starting", "running", "stopping"}
+                        and name in _session_state.get("tool_names", ())):
+                    return jsonify({"error": "This tool is in use by the active session."}), 409
+            lock_dir = Path(PLUGINS_DIR) / "test_results" / name
+            if tool and (lock_dir / ".lock").resolve() != Path(PLUGINS_DIR).resolve() / "test_results" / name / ".lock":
+                raise ValueError("Invalid test lock path.")
+            with acquire_test_lock(lock_dir) if tool else nullcontext():
+                current = fingerprint(target) if tool else document_fingerprint(target, kind)
+                if request.headers.get("If-Match") != f'"{current}"':
+                    return jsonify({"error": "The artifact changed. Review it again before deleting."}), 412
+                remove_library_files(PLUGINS_DIR, kind, name, target)
+        return jsonify({"success": True})
+    except TestBusyError as exc:
+        return jsonify({"error": str(exc)}), 409
     except (OSError, ValueError) as exc:
         return jsonify({"error": str(exc)}), 400
 
@@ -2776,10 +2827,15 @@ def artifact_generation_summary():
         if (status == "success" or tested_output) and (kind, name) not in published:
             published.add((kind, name))
             output = _saved_generation_output(kind, name)
+        legacy_brief = next((m.get("content", "") for m in (record.get("generation_messages") or [])
+                             if m.get("role") == "user"), "") if not record.get("analysis_job_id") else ""
+        legacy_brief = legacy_brief.partition("\n\n## User instructions\n")[0].partition("\n\n## Analyst Notes (human reviewer commentary)")[0]
         jobs.append({
             "job_id": job_id, "run_id": record.get("run_id"),
+            "analysis_job_id": record.get("analysis_job_id"),
+            "brief_sha256": hashlib.sha256(legacy_brief.encode()).hexdigest() if legacy_brief else None,
             "asset_name": record["asset_name"], "kind": kind, "name": name,
-            "custom": bool(record.get("analysis_job_id")), "status": status,
+            "custom": record.get("custom", bool(record.get("analysis_job_id"))), "status": status,
             "detail": detail, "model": record.get("model"), "output": output,
             "review": _plugin_review_summary(name) if output and kind == "mcp_tool" else None,
         })
@@ -2892,6 +2948,9 @@ def generate_scaffolding():
     ssl_verify = _normalize_ssl_verify(data.get("ssl_verify"))
     kind_override = data.get("kind")
     source_analysis_job = data.get("analysis_job_id")
+    recommendation_analysis = data.get("recommendation_analysis_id")
+    if recommendation_analysis and source_analysis_job:
+        return jsonify({"error": "Choose a recommendation or a custom artifact source."}), 400
     instructions = data.get("instructions", "")
     if not isinstance(instructions, str) or len(instructions) > 12000:
         return jsonify({"success": False, "error": "Instructions must be text of at most 12,000 characters."}), 400
@@ -2905,17 +2964,19 @@ def generate_scaffolding():
         return jsonify({"success": False, "error": "No model selected."}), 400
     _validate_run_id(run_id)
     _validate_filename(asset_name)
-    if source_analysis_job:
-        _validate_filename(source_analysis_job)
-        with _analysis_lock:
-            analysis = dict(_analysis_jobs.get(source_analysis_job) or {})
-        analysis = analysis or _load_analysis_job_record(source_analysis_job)
-        if not analysis or analysis.get("run_id") != run_id or analysis.get("status") != "success":
-            return jsonify({"success": False, "error": "A successful analysis job from this session is required."}), 400
-        response = analysis.get("response") or analysis.get("result")
-        if not isinstance(response, str) or not response.strip():
-            return jsonify({"success": False, "error": "The analysis job has no saved response."}), 400
-        prompt_content = f"# Create {asset_name} from analysis {source_analysis_job}\n\n" + response
+    if source_analysis_job or recommendation_analysis:
+        try:
+            response = _analysis_source(run_id, source_analysis_job or recommendation_analysis)
+            if recommendation_analysis:
+                prompt_content = _analysis_briefs(response).get(asset_name)
+                if prompt_content is None:
+                    return jsonify({"error": "This analysis has no such recommendation."}), 404
+            elif response:
+                prompt_content = f"# Create {asset_name} from analysis {source_analysis_job}\n\n" + response
+            else:
+                raise ValueError("The analysis job has no saved response.")
+        except ValueError as exc:
+            return jsonify({"success": False, "error": str(exc)}), 400
     else:
         prompt_path = os.path.join(RUNS_DIR, run_id, "scaffolding", asset_name, "CLAUDE_PROMPT.md")
         if not os.path.exists(prompt_path):
@@ -2967,7 +3028,8 @@ def generate_scaffolding():
         "job_id": job_id,
         "run_id": run_id,
         "asset_name": asset_name,
-        "analysis_job_id": source_analysis_job,
+        "analysis_job_id": source_analysis_job or recommendation_analysis,
+        "custom": bool(source_analysis_job),
         "kind": plugin_kind,
         "safe_name": safe_name,
         "target_path": os.path.relpath(target_path, os.path.dirname(os.path.abspath(__file__))),
@@ -4434,10 +4496,10 @@ def download_session_archive(run_id):
     )
 
 
-def _create_scaffolding_from_analysis(run_id, response_text):
-    import re
+def _analysis_briefs(response_text):
+    briefs = {}
     if not response_text:
-        return
+        return briefs
     pattern = re.compile(
         r"- Type:[ \t]*(.*?)\n- Name:[ \t]*(.*?)\n(?:- Execution Capability:[ \t]*(.*?)\n)?- Problem:[ \t]*(.*?)\n- Expected Gain:[ \t]*(.*?)\n"
         r"(?:- Build Recommendation:[ \t]*(.*?)\n)?(?:- Test Recommendation:[ \t]*(.*?)\n)?"
@@ -4446,19 +4508,11 @@ def _create_scaffolding_from_analysis(run_id, response_text):
     )
     matches = pattern.findall(response_text)
 
-    if not matches:
-        return
-
-    scaffolding_dir = os.path.join(RUNS_DIR, run_id, "scaffolding")
-    os.makedirs(scaffolding_dir, exist_ok=True)
 
     for type_val, name_val, capability_val, problem_val, gain_val, build_recommendation, test_recommendation, scaffolding_details in matches:
         safe_name = re.sub(r'[^a-zA-Z0-9_\-]', '_', name_val.strip())
         if not safe_name:
             continue
-
-        asset_dir = os.path.join(scaffolding_dir, safe_name)
-        os.makedirs(asset_dir, exist_ok=True)
 
         prompt_content = f"# Scaffold Prompt for {name_val.strip()}\n\n"
         prompt_content += f"**Type**: {type_val.strip()}\n"
@@ -4479,8 +4533,15 @@ def _create_scaffolding_from_analysis(run_id, response_text):
             prompt_content += "\n"
         prompt_content += f"## AI Scaffolding Details\n\n{scaffolding_details.strip()}\n"
 
-        with open(os.path.join(asset_dir, "CLAUDE_PROMPT.md"), "w") as f:
-            f.write(prompt_content)
+        briefs[safe_name] = prompt_content
+    return briefs
+
+
+def _create_scaffolding_from_analysis(run_id, response_text):
+    for name, prompt in _analysis_briefs(response_text).items():
+        directory = Path(RUNS_DIR) / run_id / "scaffolding" / name
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "CLAUDE_PROMPT.md").write_text(prompt, encoding="utf-8")
 
 
 @app.route('/api/sessions/<run_id>/analyze', methods=['POST'])

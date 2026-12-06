@@ -45,9 +45,10 @@
     // ---------------------------------------------------------------
     // Scaffolding asset fetch + parsing
     // ---------------------------------------------------------------
-    async function fetchScaffoldingForRunId(runId) {
+    async function fetchScaffoldingForRunId(runId, analysisId) {
         try {
-            const res = await fetch(`/api/sessions/${encodeURIComponent(runId)}/scaffolding`);
+            const query = analysisId ? `?analysis_job_id=${encodeURIComponent(analysisId)}` : '';
+            const res = await fetch(`/api/sessions/${encodeURIComponent(runId)}/scaffolding${query}`);
             if (!res.ok) throw new Error(`Failed to load assets (${res.status})`);
             const data = await res.json();
             return Array.isArray(data.assets) ? data.assets : [];
@@ -182,15 +183,14 @@
         `;
     }
 
-    function renderGenerationCard(runId, jobs, assets, open) {
-        const tracked = generationJobsByRun.get(runId) || [];
+    function renderGenerationCard({runId, analysis, assets, tracked, key}, open) {
         const assetsWithJobs = assets?.map(asset => {
             const jobs = tracked.filter(job => !job.custom && job.asset_name === asset.name);
             const job = jobs.find(job => job.status === 'running') || jobs.find(job => job.output) || jobs[0];
             return { ...asset, job };
         });
         const surfaced = new Set(assetsWithJobs?.map(asset => asset.job) || []);
-        const otherJobs = tracked.filter(job => !surfaced.has(job) && (job.custom || job.output || job.status === 'running'));
+        const otherJobs = tracked.filter(job => !surfaced.has(job));
         // Keep the current job for each custom destination and any additional saved outputs.
         const seenOutputs = new Set();
         const otherArtifacts = otherJobs.filter(job => {
@@ -203,28 +203,21 @@
             && ['approved', 'saved'].includes(jobStatus(asset.job))).length || 0;
         const generated = assetsWithJobs?.filter(asset => supportsRecommendation(asset) && asset.job?.output).length || 0;
         const running = assetsWithJobs?.filter(asset => asset.job?.status === 'running').length || 0;
-        const remaining = assetsWithJobs?.filter(asset => supportsRecommendation(asset)
-            && !asset.job?.output && asset.job?.status !== 'running').length || 0;
         const assetSections = assets?.length
             ? Object.entries(splitAssetsByKind(assetsWithJobs))
                 .filter(([, group]) => group.length)
                 .map(([kind, group]) => renderAssetSection(kind, group))
                 .join('')
-            : `<p class="recommendation-hint">${assets ? 'No suggested artifacts for this session.' : 'Could not load suggested artifacts. Use Refresh to try again.'}</p>`;
-        const analysisPicker = jobs.length > 1 ? `
-            <label class="recommendation-source">
-                Source analysis
-                <select class="recommendation-source-select">
-                    ${jobs.map(job => {
-                        const date = job.start_time ? new Date(job.start_time).toLocaleString() : job.job_id;
-                        return `<option value="${escapeHtml(job.job_id)}">${escapeHtml(date)}</option>`;
-                    }).join('')}
-                </select>
-            </label>` : '';
+            : `<p class="recommendation-hint">${assets ? 'No suggested artifacts in this analysis.' : 'Could not load suggested artifacts. Use Refresh to try again.'}</p>`;
         return `
-            <details class="recommendation-session-card" data-run-id="${escapeHtml(runId)}" ${open ? 'open' : ''}>
+            <details class="recommendation-session-card" data-card-key="${escapeHtml(key)}" data-run-id="${escapeHtml(runId)}" data-analysis-id="${escapeHtml(analysis?.job_id)}" ${open ? 'open' : ''}>
                 <summary class="recommendation-session-summary">
-                    <span class="session-run-id">${escapeHtml(runId)}</span>
+                    <span class="session-card-left">
+                        <strong class="session-run-id">${escapeHtml(runId)}</strong>
+                        <span class="session-meta">${analysis
+                            ? escapeHtml([analysis.start_time && new Date(analysis.start_time).toLocaleString(), analysis.model, analysis.job_id].filter(Boolean).join(' · '))
+                            : 'Earlier session artifacts · source analysis unavailable'}</span>
+                    </span>
                     <i class="ph ph-caret-down recommendation-session-chevron" aria-hidden="true"></i>
                 </summary>
                 <div class="recommendation-session-body">
@@ -242,7 +235,7 @@
                             <span class="recommendation-selection-status" role="status">0 selected</span>
                             <button type="button" class="btn btn-primary recommendation-review-selected" disabled>Review selected</button>
                         </div>` : ''}
-                    ${assetSections}
+                    ${!analysis && !assets?.length ? '' : assetSections}
                     ${otherArtifacts.length ? `<section class="recommendation-section">
                         <h3>Other artifact jobs</h3>
                         ${otherArtifacts.map(job => `<div class="recommendation-details-top artifact-tracking-row">
@@ -253,10 +246,9 @@
                             <div class="recommendation-action-row">${renderTrackingAction(job)}</div>
                         </div>`).join('')}
                     </section>` : ''}
-                    <div class="recommendation-toolbar recommendation-custom-actions">
-                        ${analysisPicker}
-                        <button type="button" class="btn btn-secondary recommendation-create-custom" data-job-id="${escapeHtml(jobs[0].job_id)}">Create custom artifact</button>
-                    </div>
+                    ${analysis ? `<div class="recommendation-toolbar recommendation-custom-actions">
+                        <button type="button" class="btn btn-secondary recommendation-create-custom">Create custom artifact</button>
+                    </div>` : ''}
                 </div>
             </details>
         `;
@@ -273,6 +265,7 @@
                     <div class="session-card-left">
                         <div class="session-run-id">(${escapeHtml(runLabel)})</div>
                         <div class="session-meta">
+                            <span>${escapeHtml(job.job_id)}</span>
                             <span class="job-status-badge status-success">${escapeHtml(statusLabel)}</span>
                             ${job.start_time ? `<time datetime="${escapeHtml(job.start_time)}">${escapeHtml(new Date(job.start_time).toLocaleString())}</time>` : ''}
                         </div>
@@ -410,20 +403,17 @@
         }
     }
 
-    function bindGenerationCard(card, assets) {
+    function bindGenerationCard(card, { assets, tracked }) {
         const runId = card.dataset.runId;
         const openCustom = card.querySelector('.recommendation-create-custom');
-        openCustom.addEventListener('click', () => {
-            const source = card.querySelector('.recommendation-source-select');
-            const analysisJobId = source?.value || openCustom.dataset.jobId;
+        openCustom?.addEventListener('click', () => {
             window.openAssetConfigModal('', runId, {
-                kind: 'markdown', analysisJobId,
+                kind: 'markdown', analysisJobId: card.dataset.analysisId,
                 problem: 'Create a reusable artifact from the selected analysis.',
                 gain: 'Choose its format and describe what you need.',
             });
         });
 
-        const tracked = generationJobsByRun.get(runId) || [];
         for (const button of card.querySelectorAll('.recommendation-view-artifact')) {
             button.addEventListener('click', () => window.openArtifactInLibrary(button.dataset.kind, button.dataset.name));
         }
@@ -455,6 +445,7 @@
             const notes = activeSuccessfulJobs.find(job => job.run_id === runId)?.analyst_notes;
             window.openAssetConfigModal(row.value, runId, {
                 ...parseAssetMeta(asset.prompt_content), kind: row.dataset.kind, notes,
+                recommendationAnalysisId: card.dataset.analysisId || null,
             });
         }
 
@@ -477,18 +468,40 @@
         syncSelection();
     }
 
+    function generationCardData() {
+        const cards = new Map();
+        for (const [runId, { analyses, sessionAssets }] of generationRuns) {
+            const owners = new Map();
+            for (const { analysis, assets } of analyses) {
+                const key = analysis.job_id;
+                cards.set(key, { key, runId, analysis, assets, tracked: [] });
+                for (const asset of assets || []) {
+                    // Identical briefs from two analyses cannot identify a historical job's source.
+                    owners.set(asset.brief_sha256, owners.has(asset.brief_sha256) ? null : key);
+                }
+            }
+            const key = `session:${runId}`;
+            const legacy = { key, runId, assets: sessionAssets?.filter(asset => !owners.has(asset.brief_sha256)), tracked: [] };
+            for (const job of generationJobsByRun.get(runId) || []) {
+                const owner = cards.get(job.analysis_job_id || owners.get(job.brief_sha256));
+                (owner?.runId === runId ? owner : legacy).tracked.push(job);
+            }
+            if (legacy.assets?.length || legacy.tracked.length) cards.set(key, legacy);
+        }
+        return cards;
+    }
+
     function renderGenerationCards() {
         generationCardsDirty = false;
-        const previousCards = new Map([...generationList.children].map(card => [card.dataset.runId, card]));
-        generationList.innerHTML = [...generationRuns.entries()].map(([runId, { jobs, assets }], index) => {
-            const open = previousCards.get(runId)?.open ?? index === 0;
-            return renderGenerationCard(runId, jobs, assets, open);
-        }).join('');
-        if (activeSuccessfulJobs.length && !generationRuns.size) {
-            generationList.innerHTML = '<p class="empty-state">No sessions are available for artifact generation.</p>';
+        const previousCards = new Map([...generationList.children].map(card => [card.dataset.cardKey, card]));
+        const cards = generationCardData();
+        generationList.innerHTML = [...cards.values()].map((data, index) =>
+            renderGenerationCard(data, previousCards.get(data.key)?.open ?? index === 0)).join('');
+        if (activeSuccessfulJobs.length && !cards.size) {
+            generationList.innerHTML = '<p class="empty-state">No analyses are available for artifact generation.</p>';
         }
-        for (const card of generationList.querySelectorAll('[data-run-id]')) {
-            const previous = previousCards.get(card.dataset.runId);
+        for (const card of generationList.querySelectorAll('[data-card-key]')) {
+            const previous = previousCards.get(card.dataset.cardKey);
             if (previous) {
                 const groups = new Map([...previous.querySelectorAll('[data-artifact-group]')]
                     .map(group => [group.dataset.artifactGroup, group.open]));
@@ -500,13 +513,8 @@
                 for (const row of card.querySelectorAll('.recommendation-asset-checkbox:not(:disabled)')) {
                     row.checked = selected.has(row.value);
                 }
-                const source = card.querySelector('.recommendation-source-select');
-                const previousSource = previous.querySelector('.recommendation-source-select')?.value;
-                if (source && [...source.options].some(option => option.value === previousSource)) {
-                    source.value = previousSource;
-                }
             }
-            bindGenerationCard(card, generationRuns.get(card.dataset.runId).assets);
+            bindGenerationCard(card, cards.get(card.dataset.cardKey));
         }
     }
 
@@ -564,15 +572,20 @@
                 if (!jobsByRun.has(job.run_id)) jobsByRun.set(job.run_id, []);
                 jobsByRun.get(job.run_id).push(job);
             }
-            const assetsByRun = new Map(await Promise.all(
-                [...jobsByRun.keys()].map(async runId => [runId, await fetchScaffoldingForRunId(runId)])
-            ));
+            const runs = await Promise.all([...jobsByRun].map(async ([runId, runJobs]) => {
+                const [sessionAssets, analyses] = await Promise.all([
+                    fetchScaffoldingForRunId(runId),
+                    Promise.all(runJobs.map(async analysis => ({
+                        analysis, assets: await fetchScaffoldingForRunId(runId, analysis.job_id),
+                    }))),
+                ]);
+                return [runId, { sessionAssets, analyses }];
+            }));
 
             activeSuccessfulJobs = jobs;
             analysisList.innerHTML = jobs.map(renderRecommendationCard).join('');
             bindNotesControls();
-            generationRuns = new Map([...jobsByRun].map(([runId, runJobs]) =>
-                [runId, { jobs: runJobs, assets: assetsByRun.get(runId) }]));
+            generationRuns = new Map(runs);
             await refreshArtifactTracking(true);
 
             status.textContent = 'No completed analyses yet. Run an analysis from Past Sessions.';
@@ -611,11 +624,9 @@
     analysisList.addEventListener('click', event => {
         const button = event.target.closest('.recommendation-open-generation');
         if (!button) return;
-        const card = [...generationList.children].find(item => item.dataset.runId === button.dataset.runId);
+        const card = [...generationList.children].find(item => item.dataset.analysisId === button.dataset.jobId);
         if (!card) return;
         card.open = true;
-        const source = card.querySelector('.recommendation-source-select');
-        if (source) source.value = button.dataset.jobId;
         selectTab($('recommendations-generation-tab'));
         card.querySelector('summary').focus();
     });
