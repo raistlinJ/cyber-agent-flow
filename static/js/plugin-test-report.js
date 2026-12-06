@@ -5,6 +5,13 @@ document.addEventListener('DOMContentLoaded', () => {
     const message = document.getElementById('plugin-test-message');
     const cases = document.getElementById('plugin-test-cases');
     const metadata = document.getElementById('plugin-test-metadata');
+    const history = document.getElementById('plugin-test-history');
+    const deleteButton = document.getElementById('plugin-test-delete');
+    document.getElementById('browse-test-reports').addEventListener('click', () => window.openPluginTestReport(null));
+    history.addEventListener('change', () => {
+        const option = history.selectedOptions[0];
+        if (option?.value) window.openPluginTestReport(option.dataset.tool, false, option.value);
+    });
     let session = 0;
     let timer;
 
@@ -87,10 +94,13 @@ document.addEventListener('DOMContentLoaded', () => {
         metadata.hidden = !list.childElementCount;
     }
 
-    window.openPluginTestReport = async (folder, start = false) => {
+    window.openPluginTestReport = async (folder, start = false, selectedId = null) => {
         const current = ++session;
         clearTimeout(timer);
-        title.textContent = 'Test results · ' + folder;
+        title.textContent = folder ? 'Test results · ' + folder : 'Saved test reports';
+        history.replaceChildren(new Option('Choose a report', ''));
+        deleteButton.hidden = true;
+        deleteButton.disabled = false;
         summary.textContent = start ? 'Starting the test run…' : 'Loading test results…';
         delete summary.dataset.status;
         cases.replaceChildren();
@@ -99,9 +109,40 @@ document.addEventListener('DOMContentLoaded', () => {
         showMessage('');
         if (!dialog.open) dialog.showModal();
         const base = '/api/plugins/mcp-tools/' + encodeURIComponent(folder) + '/tests';
-        let id;
+        let id = selectedId;
         let previousReport;
         const active = () => session === current && dialog.open;
+
+        async function loadHistory() {
+            try {
+                const response = await fetch('/api/plugins/test-reports', {cache: 'no-store'});
+                if (!response.ok) throw new Error('Could not load saved reports.');
+                const {reports} = await response.json();
+                if (!active()) return;
+                for (const report of reports) {
+                    const option = new Option(report.tool + ' · ' + report.test_id, report.test_id);
+                    option.dataset.tool = report.tool;
+                    history.add(option);
+                    option.selected = report.tool === folder && report.test_id === id;
+                }
+                if (!folder) summary.textContent = reports.length ? 'Choose a saved report.' : 'No saved reports.';
+            } catch (error) {
+                if (active()) showMessage(error.message);
+            }
+        }
+
+        deleteButton.onclick = async () => {
+            if (!active() || !id || !confirm(`Delete report ${id} for ${folder}? An approval that depends on this report will be cleared.`)) return;
+            deleteButton.disabled = true;
+            try {
+                const response = await fetch(base + '/' + encodeURIComponent(id), {method: 'DELETE'});
+                if (!response.ok) throw new Error((await response.json()).error || 'Could not delete report.');
+                document.dispatchEvent(new Event('plugin-artifact-updated'));
+                if (active()) await window.openPluginTestReport(null);
+            } catch (error) {
+                if (active()) { showMessage(error.message); deleteButton.disabled = false; }
+            }
+        };
 
         async function load(create) {
             const url = id ? base + '?test_id=' + encodeURIComponent(id) : base;
@@ -116,6 +157,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (create || (id && report.status !== 'running')) document.dispatchEvent(new Event('plugin-artifact-updated'));
                 if (!active()) return;
                 id = report.test_id;
+                deleteButton.hidden = !id || report.status === 'running';
                 const serialized = JSON.stringify(report);
                 if (serialized !== previousReport) render(report);
                 previousReport = serialized;
@@ -132,7 +174,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             }
         }
-        await load(start);
+        if (folder) await load(start);
+        if (active()) await loadHistory();
     };
 
     dialog.addEventListener('close', () => {

@@ -4323,6 +4323,15 @@ document.addEventListener('DOMContentLoaded', () => {
     // ---------------------------------------------------------------
     // Analysis Job Management
     // ---------------------------------------------------------------
+    window.deleteAnalysisJob = async jobId => {
+        if (!confirm(`Delete analysis ${jobId} and its generation checklist? The session and generated artifacts will be kept.`)) return;
+        try {
+            const response = await fetch('/api/analysis/jobs/' + encodeURIComponent(jobId), {method: 'DELETE'});
+            if (!response.ok) throw new Error((await response.json()).error || 'Could not delete analysis.');
+            await Promise.all([loadAnalysisJobs(), window.refreshAfterChecklistChange()]);
+        } catch (error) { showAlert(error.message, 'error'); }
+    };
+
     async function loadAnalysisJobs() {
         try {
             const res = await fetch('/api/analysis/jobs');
@@ -4641,6 +4650,7 @@ document.addEventListener('DOMContentLoaded', () => {
                                     <li data-action="copy" data-job-id="${job.job_id}"><i class="ph ph-copy"></i> Copy Response</li>
                                     <li data-action="download" data-job-id="${job.job_id}"><i class="ph ph-download-simple"></i> Download</li>
                                     ${job.status === 'running' ? `<li data-action="cancel" data-job-id="${job.job_id}" class="job-action-danger"><i class="ph ph-stop-circle"></i> Cancel</li>` : ''}
+                                    <li data-action="delete" data-job-id="${escapeHtml(job.job_id)}" class="job-action-danger">Delete analysis</li>
                                 </ul>
                             </div>
                         </div>
@@ -4717,6 +4727,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     window.downloadAnalysisJob(jobId);
                 } else if (action === 'cancel') {
                     window.cancelAnalysisJob(jobId);
+                } else if (action === 'delete') {
+                    window.deleteAnalysisJob(jobId);
                 } else if (action === 'recommendations'){
                     switchTab('recommendations-pane');
                     window.refreshRecommendationsView();
@@ -5288,6 +5300,8 @@ document.addEventListener('DOMContentLoaded', () => {
             showAlert(error.message, 'error');
         }
     }
+
+    window.deleteLibraryArtifact = deleteLibraryArtifact;
 
     function renderPluginMcpTools() {
         const container = document.getElementById('plugin-mcp-tools-list');

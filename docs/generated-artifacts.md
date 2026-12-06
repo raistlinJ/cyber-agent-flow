@@ -12,6 +12,8 @@ Each completed analysis has its own checklist in **Recommendations → Artifact 
 | Structured JSON | `data.json`, `README.md` | Nonempty JSON object/array, accompanying documentation |
 | Agent Skill | `SKILL.md`, optional text references | Frontmatter and instruction-only file validation |
 
+Use **Delete recommendation** to remove one brief from its checklist. **Delete analysis** removes the selected analysis, its Markdown export, and its checklist. Both actions preserve generated artifacts, the source session, and generation records. **Remove job from list** hides an individual job from generation tracking.
+
 ## Library and storage
 
 Open **Configuration → Artifacts** to see generated output. Tools and playbooks can

@@ -102,20 +102,40 @@ def write_report(path, report):
             os.unlink(temporary)
 
 
+REPORT_ID = re.compile(r"[0-9]{8}T[0-9]{12}_[a-f0-9]{8}")
+
+
+def report_folder(plugins_dir, name):
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+        raise ValueError("Invalid tool name.")
+    root = Path(plugins_dir).resolve()
+    folder = root / "test_results" / name
+    if folder.resolve() != folder or (folder / ".lock").is_symlink():
+        raise ValueError("Invalid test report folder.")
+    return folder
+
+
+def saved_report_path(folder, test_id):
+    if not REPORT_ID.fullmatch(test_id):
+        raise ValueError("Invalid test run ID.")
+    path = folder / f"{test_id}.json"
+    if path.is_symlink():
+        raise ValueError("Invalid test report path.")
+    return path
+
+
 def latest_report(plugins_dir, name, test_id=None):
-    artifact = tool_path(plugins_dir, name)
-    folder = Path(plugins_dir) / "test_results" / name
+    folder = report_folder(plugins_dir, name)
     if test_id is not None:
-        if not re.fullmatch(r"[0-9]{8}T[0-9]{12}_[a-f0-9]{8}", test_id):
-            raise ValueError("Invalid test run ID.")
-        path = folder / f"{test_id}.json"
+        path = saved_report_path(folder, test_id)
     else:
+        tool_path(plugins_dir, name)
         path = max(folder.glob("*.json"), default=None)
         if path is None:
             return {"status": "not_tested", "tool": name}
     report = json.loads(path.read_text())
     try:
-        report["outdated"] = report.get("artifact_sha256") != fingerprint(artifact)
+        report["outdated"] = report.get("artifact_sha256") != fingerprint(tool_path(plugins_dir, name))
     except (ValueError, OSError):
         report["outdated"] = True
     if report.get("status") == "running":

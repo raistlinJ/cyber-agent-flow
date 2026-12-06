@@ -119,7 +119,9 @@
         if (!job) return '';
         if (job.output) {
             return `<button type="button" class="btn btn-secondary recommendation-view-artifact"
-                data-kind="${escapeHtml(job.output.kind)}" data-name="${escapeHtml(job.output.name)}">View artifact</button>`;
+                data-kind="${escapeHtml(job.output.kind)}" data-name="${escapeHtml(job.output.name)}">View artifact</button>
+                <button type="button" class="btn btn-secondary recommendation-delete-artifact"
+                    data-kind="${escapeHtml(job.output.kind)}" data-name="${escapeHtml(job.output.name)}">Delete artifact</button>`;
         }
         if (job.status === 'running') {
             return `<button type="button" class="btn btn-secondary recommendation-view-progress"
@@ -160,6 +162,8 @@
                 </div>
                 <div class="recommendation-action-row">
                     ${renderTrackingAction(job)}
+                    <button type="button" class="btn btn-secondary recommendation-remove"
+                        data-name="${escapeHtml(asset.name)}" data-digest="${escapeHtml(asset.brief_sha256)}">Delete recommendation</button>
                     ${eligible ? `<button type="button" class="btn btn-secondary recommendation-review-btn"
                         aria-label="Review ${escapeHtml(asset.name)}">${job ? 'Review retry' : 'Review'}</button>` : ''}
                 </div>
@@ -243,11 +247,14 @@
                                 <strong>${escapeHtml(job.asset_name)} · ${escapeHtml(artifactTypes[job.kind].label)}</strong>
                                 <div class="artifact-tracking-detail">${renderTracking(job)}</div>
                             </div>
-                            <div class="recommendation-action-row">${renderTrackingAction(job)}</div>
+                            <div class="recommendation-action-row">${renderTrackingAction(job)}
+                                <button type="button" class="btn btn-secondary tracking-remove" data-job-id="${escapeHtml(job.job_id)}" ${job.status === 'running' ? 'disabled' : ''}>Remove job from list</button>
+                            </div>
                         </div>`).join('')}
                     </section>` : ''}
                     ${analysis ? `<div class="recommendation-toolbar recommendation-custom-actions">
                         <button type="button" class="btn btn-secondary recommendation-create-custom">Create custom artifact</button>
+                        <button type="button" class="btn btn-secondary generation-delete-analysis">Delete analysis</button>
                     </div>` : ''}
                 </div>
             </details>
@@ -308,6 +315,7 @@
                     <div class="recommendation-toolbar">
                         <button type="button" class="btn btn-secondary recommendation-open-generation"
                             data-job-id="${escapeHtml(job.job_id)}" data-run-id="${escapeHtml(job.run_id)}">Open Artifact Generation</button>
+                        <button type="button" class="btn btn-secondary analysis-delete" data-job-id="${escapeHtml(job.job_id)}">Delete analysis</button>
                     </div>
                 </div>
             </details>
@@ -315,6 +323,9 @@
     }
 
     function bindNotesControls() {
+        for (const button of analysisList.querySelectorAll('.analysis-delete')) {
+            button.addEventListener('click', () => window.deleteAnalysisJob(button.dataset.jobId));
+        }
         function updateNotes(runId, notes) {
             for (const job of activeSuccessfulJobs) {
                 if (job.run_id === runId) job.analyst_notes = notes;
@@ -414,6 +425,38 @@
             });
         });
 
+        card.querySelector('.generation-delete-analysis')?.addEventListener('click', () => window.deleteAnalysisJob(card.dataset.analysisId));
+        for (const button of card.querySelectorAll('.tracking-remove')) {
+            button.addEventListener('click', async () => {
+                const id = button.dataset.jobId;
+                if (!confirm(`Remove generation job ${id} from this list? Its saved artifact and generation record will be kept.`)) return;
+                try {
+                    const response = await fetch(`/api/sessions/${encodeURIComponent(runId)}/artifact-generation/${encodeURIComponent(id)}/tracking`, {method: 'DELETE'});
+                    if (!response.ok) throw new Error((await response.json()).error || 'Could not remove generation job.');
+                    await refreshArtifactTracking(true);
+                } catch (error) { window.showAlert(error.message, 'error'); }
+            });
+        }
+        for (const button of card.querySelectorAll('.recommendation-remove')) {
+            button.addEventListener('click', async () => {
+                const {name, digest} = button.dataset;
+                if (!confirm(`Delete recommendation ${name} from this checklist? Its generated artifacts and job history will be kept.`)) return;
+                const analysisId = card.dataset.analysisId;
+                const query = analysisId ? '?analysis_job_id=' + encodeURIComponent(analysisId) : '';
+                button.disabled = true;
+                try {
+                    const response = await fetch(`/api/sessions/${encodeURIComponent(runId)}/scaffolding/${encodeURIComponent(name)}${query}`, {
+                        method: 'DELETE', headers: {'If-Match': '"' + digest + '"'},
+                    });
+                    if (!response.ok) throw new Error((await response.json()).error || 'Could not delete recommendation.');
+                    await window.refreshAfterChecklistChange();
+                } catch (error) { window.showAlert(error.message, 'error'); }
+                finally { button.disabled = false; }
+            });
+        }
+        for (const button of card.querySelectorAll('.recommendation-delete-artifact')) {
+            button.addEventListener('click', () => window.deleteLibraryArtifact(button.dataset.kind, button.dataset.name));
+        }
         for (const button of card.querySelectorAll('.recommendation-view-artifact')) {
             button.addEventListener('click', () => window.openArtifactInLibrary(button.dataset.kind, button.dataset.name));
         }
@@ -634,6 +677,10 @@
     $('recommendations-refresh-btn').addEventListener('click', refreshRecommendationsView);
     $('nav-recommendations-btn').addEventListener('click', refreshRecommendationsView);
     document.addEventListener('artifact-generation-changed', () => void refreshArtifactTracking());
+    window.refreshAfterChecklistChange = async () => {
+        if (refreshRequest) await refreshRequest;
+        await refreshRecommendationsView();
+    };
     window.refreshRecommendationsView = refreshRecommendationsView;
     refreshRecommendationsView();
 })();

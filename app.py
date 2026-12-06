@@ -20,7 +20,7 @@ import tempfile
 from datetime import datetime, timezone
 from timestamp_utils import now_timestamp
 from durable_event_store import DurableEventStore
-from gen_tool_tests import TestRun, TestBusyError, latest_report, tool_path, fingerprint, acquire_test_lock
+from gen_tool_tests import TestRun, TestBusyError, latest_report, tool_path, fingerprint, acquire_test_lock, report_folder, saved_report_path, REPORT_ID
 from local_acceptance import GUIDANCE as LOCAL_ACCEPTANCE_GUIDANCE, compile_brief, complete_local_briefs
 from tool_review import approve_tool, review_status, validate_selected_tools
 from pi_generation import (GenerationCancelled, PI_ARTIFACT_KINDS, generate_artifact, normalize_endpoint,
@@ -214,7 +214,7 @@ _local_terminals = {}
 _local_terminal_counter = 0
 _session_lock = threading.Lock()
 _analysis_jobs = {} # job_id -> {status, result, error, run_id, start_time}
-_analysis_lock = threading.Lock()
+_analysis_lock = threading.RLock()
 ANALYSIS_JOBS_DIRNAME = "analysis_jobs"
 _INTERNAL_ARTIFACT_PREFIXES = (
     "litellm_http_error_turn_",
@@ -1103,6 +1103,8 @@ def _update_analysis_job_state(run_id: str, job_id: str, **updates):
 
     with _analysis_lock:
         current = dict(_analysis_jobs.get(job_id, {}))
+        if not current and updates.get("status") != "running":
+            return False
         if current.get("status") == "canceled" and updates.get("status") != "canceled":
             return False
         current.update(updates)
@@ -1114,7 +1116,7 @@ def _update_analysis_job_state(run_id: str, job_id: str, **updates):
 def _analysis_job_is_cancelled(job_id: str) -> bool:
     with _analysis_lock:
         current = _analysis_jobs.get(job_id) or {}
-        return current.get("status") == "canceled" or bool(current.get("cancel_requested"))
+        return not current or current.get("status") == "canceled" or bool(current.get("cancel_requested"))
 
 
 def _raise_if_analysis_job_cancelled(job_id: str):
@@ -1122,11 +1124,13 @@ def _raise_if_analysis_job_cancelled(job_id: str):
         raise AnalysisJobCancelled()
 
 
-def _mark_analysis_job_cancelled(run_id: str, job_id: str, status_detail: str = "Canceled by user", base_record: dict | None = None):
+def _mark_analysis_job_cancelled(run_id: str, job_id: str, status_detail: str = "Canceled by user"):
     now = now_timestamp()
     with _analysis_lock:
-        current = dict(base_record or {})
-        current.update(_analysis_jobs.get(job_id, {}))
+        current = _analysis_jobs.get(job_id) or _load_analysis_job_record(job_id)
+        if not current:
+            return None
+        current = dict(current)
         current.update({
             "job_id": job_id,
             "run_id": current.get("run_id") or run_id,
@@ -2400,6 +2404,73 @@ def _analysis_source(run_id, job_id):
     return analysis.get("response") or analysis.get("result") or ""
 
 
+def _checklist_state(run_id):
+    path = Path(RUNS_DIR) / run_id / "removed_recommendations.json"
+    if path.resolve() != Path(RUNS_DIR).resolve() / run_id / path.name:
+        raise ValueError("Invalid checklist path.")
+    state = json.loads(path.read_text()) if path.is_file() else {"analyses": {}, "session": {}}
+    return path, state
+
+
+def _remaining_briefs(run_id, job_id):
+    _, state = _checklist_state(run_id)
+    removed = state["analyses"].get(job_id, {})
+    return {name: prompt for name, prompt in _analysis_briefs(_analysis_source(run_id, job_id)).items()
+            if hashlib.sha256(prompt.encode()).hexdigest() != removed.get(name)}
+
+
+def _retire_briefs(run_id, job_id, briefs, *, delete_analysis=False):
+    path, state = _checklist_state(run_id)
+    hashes = {name: hashlib.sha256(prompt.encode()).hexdigest() for name, prompt in briefs.items()}
+    if delete_analysis:
+        state["analyses"].pop(job_id, None)
+    elif job_id:
+        state["analyses"].setdefault(job_id, {}).update(hashes)
+    # A shared copy can belong to more than one analysis. Retire it only when
+    # no remaining checklist supplies that same brief.
+    shared_hashes = dict(hashes)
+    if job_id:
+        state["retired_sources"] = sorted(set(state.get("retired_sources", ())).union(hashes.values()))
+        for sibling_path in Path(_analysis_jobs_dir(run_id)).glob("*.json"):
+            if sibling_path.stem == job_id or not shared_hashes:
+                continue
+            sibling = json.loads(sibling_path.read_text())
+            if sibling.get("status") != "success":
+                continue
+            removed = state["analyses"].get(sibling_path.stem, {})
+            for name, prompt in _analysis_briefs(sibling.get("response") or sibling.get("result"), skip_invalid=True).items():
+                digest = hashlib.sha256(prompt.encode()).hexdigest()
+                if digest == shared_hashes.get(name) and digest != removed.get(name):
+                    shared_hashes.pop(name)
+    for name, digest in shared_hashes.items():
+        shared = Path(RUNS_DIR) / run_id / "scaffolding" / name / "CLAUDE_PROMPT.md"
+        if shared.is_file() and hashlib.sha256(shared.read_text().encode()).hexdigest() == digest:
+            state["session"][name] = digest
+    _atomic_write_text(path, json.dumps(state))
+
+
+@app.delete('/api/sessions/<run_id>/scaffolding/<name>')
+def delete_recommendation(run_id, name):
+    _validate_run_id(run_id)
+    _validate_filename(name)
+    job_id = request.args.get("analysis_job_id")
+    try:
+        with _analysis_lock:
+            if job_id:
+                prompt = _remaining_briefs(run_id, job_id).get(name)
+            else:
+                path = Path(RUNS_DIR) / run_id / "scaffolding" / name / "CLAUDE_PROMPT.md"
+                prompt = path.read_text() if path.is_file() else None
+            if prompt is None:
+                return jsonify({"error": "Recommendation no longer exists."}), 404
+            if not request.if_match.contains(hashlib.sha256(prompt.encode()).hexdigest()):
+                return jsonify({"error": "The brief changed. Refresh before deleting."}), 412
+            _retire_briefs(run_id, job_id, {name: prompt})
+        return jsonify({"success": True})
+    except (ValueError, OSError) as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
 @app.route('/api/sessions/<run_id>/scaffolding', methods=['GET'])
 def get_session_scaffolding(run_id):
     """List generated scaffolding assets for a specific session."""
@@ -2407,13 +2478,14 @@ def get_session_scaffolding(run_id):
     analysis_id = request.args.get("analysis_job_id")
     if analysis_id is not None:
         try:
-            briefs = _analysis_briefs(_analysis_source(run_id, analysis_id))
+            briefs = _remaining_briefs(run_id, analysis_id)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify({"success": True, "assets": [_scaffold_asset(n, p) for n, p in briefs.items()]})
     scaffolding_dir = os.path.join(RUNS_DIR, run_id, "scaffolding")
     assets = []
 
+    _, checklist = _checklist_state(run_id)
     if os.path.isdir(scaffolding_dir):
         for entry in os.listdir(scaffolding_dir):
             asset_path = os.path.join(scaffolding_dir, entry)
@@ -2422,7 +2494,9 @@ def get_session_scaffolding(run_id):
                 with open(prompt_path, 'r') as f:
                     prompt_content = f.read()
 
-                assets.append(_scaffold_asset(entry, prompt_content))
+                asset = _scaffold_asset(entry, prompt_content)
+                if checklist["session"].get(entry) != asset["brief_sha256"]:
+                    assets.append(asset)
 
     return jsonify({"success": True, "assets": assets})
 
@@ -2569,6 +2643,44 @@ def plugin_tests(name):
         return jsonify({"error": "Test report not found."}), 404
     except TestBusyError as exc:
         return jsonify({"error": str(exc)}), 409
+    except (ValueError, OSError) as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@app.get('/api/plugins/test-reports')
+def list_saved_test_reports():
+    root = Path(PLUGINS_DIR).resolve() / "test_results"
+    reports = []
+    if root.is_dir() and not root.is_symlink():
+        for folder in sorted(root.iterdir()):
+            if folder.is_symlink() or not folder.is_dir() or not re.fullmatch(r"[A-Za-z0-9_-]+", folder.name):
+                continue
+            for path in sorted(folder.glob("*.json"), reverse=True):
+                if REPORT_ID.fullmatch(path.stem) and not path.is_symlink() and path.is_file():
+                    reports.append({"tool": folder.name, "test_id": path.stem})
+    return jsonify({"reports": reports})
+
+
+@app.delete('/api/plugins/mcp-tools/<name>/tests/<test_id>')
+def delete_test_report(name, test_id):
+    try:
+        with _plugin_jobs_lock:
+            folder = report_folder(PLUGINS_DIR, name)
+            path = saved_report_path(folder, test_id)
+            report = latest_report(PLUGINS_DIR, name, test_id)
+            if report["status"] == "running":
+                return jsonify({"error": "Wait for this test run to finish before deleting its report."}), 409
+            root = Path(PLUGINS_DIR).resolve()
+            approval = root / "reviews" / f"{name}.json"
+            if approval.resolve() != approval:
+                raise ValueError("Invalid approval path.")
+            if approval.is_file() and (path == max(folder.glob("*.json"), default=None) or
+                    json.loads(approval.read_text()).get("test_id") == test_id):
+                approval.unlink()
+            path.unlink()
+        return jsonify({"success": True})
+    except FileNotFoundError:
+        return jsonify({"error": "Test report no longer exists."}), 404
     except (ValueError, OSError) as exc:
         return jsonify({"error": str(exc)}), 400
 
@@ -2809,6 +2921,7 @@ def artifact_generation_summary():
     records, live_ids = _plugin_job_records()
     jobs = []
     published = set()
+    retired_by_run = {}
     for record in records:
         if record.get("mode") == "interactive" or not record.get("asset_name"):
             continue
@@ -2827,19 +2940,52 @@ def artifact_generation_summary():
         if (status == "success" or tested_output) and (kind, name) not in published:
             published.add((kind, name))
             output = _saved_generation_output(kind, name)
+        if record.get("removed_from_tracking"):
+            continue
         legacy_brief = next((m.get("content", "") for m in (record.get("generation_messages") or [])
                              if m.get("role") == "user"), "") if not record.get("analysis_job_id") else ""
         legacy_brief = legacy_brief.partition("\n\n## User instructions\n")[0].partition("\n\n## Analyst Notes (human reviewer commentary)")[0]
+        digest = hashlib.sha256(legacy_brief.encode()).hexdigest() if legacy_brief else None
+        run_id = record.get("run_id")
+        if digest and run_id:
+            if run_id not in retired_by_run:
+                _, state = _checklist_state(run_id)
+                retired_by_run[run_id] = set(state.get("retired_sources", ()))
+            if digest in retired_by_run[run_id]:
+                digest = None
         jobs.append({
             "job_id": job_id, "run_id": record.get("run_id"),
             "analysis_job_id": record.get("analysis_job_id"),
-            "brief_sha256": hashlib.sha256(legacy_brief.encode()).hexdigest() if legacy_brief else None,
+            "brief_sha256": digest,
             "asset_name": record["asset_name"], "kind": kind, "name": name,
             "custom": record.get("custom", bool(record.get("analysis_job_id"))), "status": status,
             "detail": detail, "model": record.get("model"), "output": output,
             "review": _plugin_review_summary(name) if output and kind == "mcp_tool" else None,
         })
     return jsonify({"jobs": jobs})
+
+
+@app.delete('/api/sessions/<run_id>/artifact-generation/<job_id>/tracking')
+def remove_generation_tracking(run_id, job_id):
+    _validate_run_id(run_id)
+    _validate_filename(job_id)
+    path = Path(_plugin_job_json_path(run_id, job_id))
+    if path.resolve() != Path(RUNS_DIR).resolve() / run_id / "plugin_jobs" / f"{job_id}.json":
+        return jsonify({"error": "Invalid generation job path."}), 400
+    with _plugin_jobs_lock:
+        if not path.is_file():
+            return jsonify({"error": "Generation job no longer exists."}), 404
+        record = json.loads(path.read_text())
+        if record.get("run_id") != run_id or record.get("job_id") != job_id:
+            return jsonify({"error": "Generation job does not match this session."}), 409
+        live = _plugin_jobs.get(job_id)
+        if live and live.get("status") == "running":
+            return jsonify({"error": "Wait for generation to finish or cancel it first."}), 409
+        record = {**(live or record), "removed_from_tracking": True}
+        _write_plugin_job_record(run_id, job_id, record)
+        if live:
+            _plugin_jobs[job_id] = record
+    return jsonify({"success": True})
 
 
 @app.get('/api/sessions/<run_id>/artifact-generation/<job_id>')
@@ -2966,12 +3112,11 @@ def generate_scaffolding():
     _validate_filename(asset_name)
     if source_analysis_job or recommendation_analysis:
         try:
-            response = _analysis_source(run_id, source_analysis_job or recommendation_analysis)
             if recommendation_analysis:
-                prompt_content = _analysis_briefs(response).get(asset_name)
+                prompt_content = _remaining_briefs(run_id, recommendation_analysis).get(asset_name)
                 if prompt_content is None:
                     return jsonify({"error": "This analysis has no such recommendation."}), 404
-            elif response:
+            elif response := _analysis_source(run_id, source_analysis_job):
                 prompt_content = f"# Create {asset_name} from analysis {source_analysis_job}\n\n" + response
             else:
                 raise ValueError("The analysis job has no saved response.")
@@ -2983,6 +3128,9 @@ def generate_scaffolding():
             return jsonify({"success": False, "error": f"Scaffolding for {asset_name} not found."}), 404
         with open(prompt_path, 'r') as f:
             prompt_content = f.read()
+        _, checklist = _checklist_state(run_id)
+        if checklist["session"].get(asset_name) == hashlib.sha256(prompt_content.encode()).hexdigest():
+            return jsonify({"error": "Recommendation was deleted from this checklist."}), 404
     if instructions.strip():
         prompt_content += "\n\n## User instructions\n\n" + instructions.strip()
 
@@ -4496,7 +4644,7 @@ def download_session_archive(run_id):
     )
 
 
-def _analysis_briefs(response_text):
+def _analysis_briefs(response_text, *, skip_invalid=False):
     briefs = {}
     if not response_text:
         return briefs
@@ -4525,7 +4673,12 @@ def _analysis_briefs(response_text):
             prompt_content += f"**Build Recommendation**: {build_recommendation.strip()}\n"
         if capability_val.strip().lower() == "local_files" and test_recommendation.lstrip().startswith("{"):
             # Keep even multiline model output on one field in the saved Markdown and WebUI.
-            compile_brief(test_recommendation)
+            try:
+                compile_brief(test_recommendation)
+            except ValueError:
+                if skip_invalid:
+                    continue
+                raise
             test_recommendation = json.dumps(json.loads(test_recommendation), ensure_ascii=False)
         if test_recommendation:
             prompt_content += f"**Test Recommendation**: {test_recommendation.strip()}\n"
@@ -4538,10 +4691,16 @@ def _analysis_briefs(response_text):
 
 
 def _create_scaffolding_from_analysis(run_id, response_text):
-    for name, prompt in _analysis_briefs(response_text).items():
-        directory = Path(RUNS_DIR) / run_id / "scaffolding" / name
-        directory.mkdir(parents=True, exist_ok=True)
-        (directory / "CLAUDE_PROMPT.md").write_text(prompt, encoding="utf-8")
+    with _analysis_lock:
+        path, state = _checklist_state(run_id)
+        changed = False
+        for name, prompt in _analysis_briefs(response_text).items():
+            directory = Path(RUNS_DIR) / run_id / "scaffolding" / name
+            _atomic_write_text(directory / "CLAUDE_PROMPT.md", prompt)
+            if state["session"].pop(name, None) is not None:
+                changed = True
+        if changed:
+            _atomic_write_text(path, json.dumps(state))
 
 
 @app.route('/api/sessions/<run_id>/analyze', methods=['POST'])
@@ -4629,19 +4788,20 @@ def analyze_session(run_id):
                 progress_callback=_job_progress,
                 cancel_check=_job_cancelled,
             )
-            if _job_cancelled():
-                return
-            _create_scaffolding_from_analysis(run_id, details.get('response'))
-            completed_record = {
-                **{key: value for key, value in details.items() if key not in {"run_id", "job_id"}},
-                "status": "success",
-                "status_detail": f"Completed via {details.get('completion_path', 'initial')} pass",
-                "end_time": datetime.now().isoformat(),
-                "result": details.get("response"),
-                "response": details.get("response"),
-            }
-            if not _update_analysis_job_state(run_id, job_id, **completed_record):
-                return
+            with _analysis_lock:
+                if _job_cancelled():
+                    return
+                _create_scaffolding_from_analysis(run_id, details.get('response'))
+                completed_record = {
+                    **{key: value for key, value in details.items() if key not in {"run_id", "job_id"}},
+                    "status": "success",
+                    "status_detail": f"Completed via {details.get('completion_path', 'initial')} pass",
+                    "end_time": datetime.now().isoformat(),
+                    "result": details.get("response"),
+                    "response": details.get("response"),
+                }
+                if not _update_analysis_job_state(run_id, job_id, **completed_record):
+                    return
 
             app.logger.info('Analysis job completed job_id=%s completion_path=%s', job_id, details.get('completion_path'))
         except AnalysisJobCancelled:
@@ -4891,6 +5051,33 @@ def get_analysis_job(job_id):
     return jsonify(_public_analysis_job_record(_to_json_safe(record)))
 
 
+@app.delete('/api/analysis/jobs/<job_id>')
+def delete_analysis_job(job_id):
+    _validate_filename(job_id)
+    try:
+        with _analysis_lock:
+            live = _analysis_jobs.get(job_id)
+            if live and live.get("status") == "running":
+                return jsonify({"error": "Cancel this analysis before deleting it."}), 409
+            record = live or _load_analysis_job_record(job_id)
+            if not record:
+                return jsonify({"error": "Analysis no longer exists."}), 404
+            run_id = record["run_id"]
+            _validate_run_id(run_id)
+            folder = Path(_analysis_jobs_dir(run_id))
+            if folder.resolve() != Path(RUNS_DIR).resolve() / run_id / ANALYSIS_JOBS_DIRNAME:
+                raise ValueError("Invalid analysis history path.")
+            if record.get("status") == "success":
+                briefs = _analysis_briefs(record.get("response") or record.get("result"), skip_invalid=True)
+                _retire_briefs(run_id, job_id, briefs, delete_analysis=True)
+            (folder / f"{job_id}.md").unlink(missing_ok=True)
+            (folder / f"{job_id}.json").unlink(missing_ok=True)
+            _analysis_jobs.pop(job_id, None)
+        return jsonify({"success": True})
+    except (ValueError, OSError) as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
 @app.route('/api/analysis/jobs/<job_id>/cancel', methods=['POST'])
 def cancel_analysis_job(job_id):
     """Mark a running background analysis job as canceled."""
@@ -4917,8 +5104,9 @@ def cancel_analysis_job(job_id):
         str(run_id),
         job_id,
         "Canceled by user; ignoring any late model response",
-        base_record=record,
     )
+    if canceled_record is None:
+        return jsonify({"error": "Analysis no longer exists."}), 404
     app.logger.info('Analysis job cancel requested job_id=%s run_id=%s', job_id, run_id)
     return jsonify({"success": True, "job": _public_analysis_job_record(_to_json_safe(canceled_record))})
 
