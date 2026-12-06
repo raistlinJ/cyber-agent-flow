@@ -75,7 +75,7 @@ document.addEventListener('DOMContentLoaded', () => {
         else if (latest?.status === 'failed') status(`Prompt failed: ${latest.error || 'Please try again.'}`);
         else if (latest?.status === 'canceled') status('Prompt canceled. Send another prompt to continue.');
         else if (latest?.status === 'success') status(`Prompt complete. Checks: ${context.test_report.status}${context.test_report.outdated ? ` (outdated — click ${checkLabel()} to check the updated artifact)` : ''}.`);
-        else status(`Describe the change you want. ${checkLabel()} becomes available after your first prompt completes.`);
+        else status(`${checkLabel()} becomes available after your first prompt completes.`);
         controls();
     }
 
@@ -113,12 +113,12 @@ document.addEventListener('DOMContentLoaded', () => {
         kind = artifactKind;
         el('test').textContent = checkLabel();
         el('description').textContent = kind === 'mcp_tool'
-            ? 'Continue from the tool files and latest Docker test results. Recheck and review changed files before enabling.'
-            : 'Continue from the document and its latest validation results.';
+            ? 'Ask how this tool works, or ask Pi to fix it using the latest Docker test results.'
+            : 'Ask about this document, or ask Pi to revise it using the latest validation results.';
         context = null;
         pending = false;
         historyText = '';
-        el('title').textContent = `Continue with Pi: ${name}`;
+        el('title').textContent = `Ask Pi or edit: ${name}`;
         el('input').value = '';
         el('key').value = '';
         el('history').replaceChildren();

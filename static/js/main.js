@@ -5310,7 +5310,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <button type="button" class="btn btn-secondary btn-compact plugin-run-tests" ${report.status === 'running' ? 'disabled' : ''}>Run Tests</button>
                     <button type="button" class="btn btn-secondary btn-compact plugin-view-tests" ${report.test_id ? '' : 'disabled'}>View Results</button>
                     <button type="button" class="btn btn-secondary btn-compact plugin-review-files">Review Files</button>
-                    <button type="button" class="btn btn-secondary btn-compact plugin-continue">Continue with Pi</button>
+                    <button type="button" class="btn btn-secondary btn-compact plugin-continue">Ask Pi or edit</button>
                 </div>
                 ${report.message ? `<p class="input-hint">${escapeHtml(report.message)}</p>` : ''}
             `;
@@ -5443,7 +5443,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <button type="button" class="btn btn-secondary btn-compact document-preview">Preview</button>
                     <a class="btn btn-secondary btn-compact" href="${base}/download">Download ZIP</a>
                     <button type="button" class="btn btn-secondary btn-compact document-validate">Validate</button>
-                    ${piDocumentKinds.has(entry.kind) ? '<button type="button" class="btn btn-secondary btn-compact document-continue">Continue with Pi</button>' : ''}
+                    ${piDocumentKinds.has(entry.kind) ? '<button type="button" class="btn btn-secondary btn-compact document-continue">Ask Pi or edit</button>' : ''}
                 </div>${report.message ? `<p class="input-hint">${escapeHtml(report.message)}</p>` : ''}`;
             row.querySelector('.document-continue')?.addEventListener('click', () => window.openPluginRepair(entry.name, entry.kind));
             row.querySelector('.document-validate').addEventListener('click', async event => {

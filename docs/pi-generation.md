@@ -30,7 +30,7 @@ requirements must be available on the CAF host before approval.
 
 CAF validates the files, publishes them, and records the source and progress.
 Open **Configuration → Artifacts** to preview or download documents and skills,
-validate them, or use **Continue with Pi**. Generated MCP tools appear in the
+validate them, or use **Ask Pi or edit**. Generated MCP tools appear in the
 MCP tool library with their output location, Docker fixture test result, and
 review state. Tools with missing, failed, or outdated checks cannot be enabled.
 

@@ -2072,12 +2072,12 @@
         <pre id="plugin-test-results-content"></pre>
         <button type="button" id="plugin-tool-approve" class="btn btn-primary" hidden>Approve: files match recommendation</button>
     </dialog>
-    <dialog id="plugin-repair-dialog" class="plugin-test-dialog plugin-repair-dialog" aria-labelledby="plugin-repair-title">
+    <dialog id="plugin-repair-dialog" class="plugin-test-dialog plugin-repair-dialog" aria-labelledby="plugin-repair-title" aria-describedby="plugin-repair-description">
         <div class="plugin-dialog-heading">
-            <h3 id="plugin-repair-title">Continue with Pi</h3>
+            <h3 id="plugin-repair-title">Ask Pi or edit</h3>
             <form method="dialog"><button class="btn btn-secondary">Close</button></form>
         </div>
-        <p id="plugin-repair-description" class="input-hint">Continue from the generation prompt and latest results.</p>
+        <p id="plugin-repair-description" class="input-hint">Ask about this artifact, or ask Pi to edit it using the latest results.</p>
         <details><summary>Original generation prompt</summary><pre id="plugin-repair-original"></pre></details>
         <details><summary>Latest checks</summary><pre id="plugin-repair-results"></pre></details>
         <div id="plugin-repair-history" role="log" aria-label="Artifact conversation" aria-live="polite"></div>
@@ -2092,8 +2092,8 @@
                 <label>API key<input id="plugin-repair-key" type="password" autocomplete="off" placeholder="Optional"></label>
             </div>
             <label class="checkbox-container"><input id="plugin-repair-ssl" type="checkbox" checked>Verify TLS certificates</label>
-            <label for="plugin-repair-input">Your instructions</label>
-            <textarea id="plugin-repair-input" rows="4" maxlength="12000" required placeholder="For example: The parser drops records without a timestamp. Preserve those records and label the timestamp as unknown."></textarea>
+            <label for="plugin-repair-input">Your question or requested change</label>
+            <textarea id="plugin-repair-input" rows="4" maxlength="12000" required></textarea>
             <p id="plugin-repair-status" role="status"></p>
             <div class="plugin-repair-actions">
                 <button type="submit" id="plugin-repair-send" class="btn btn-primary" disabled>Send prompt</button>

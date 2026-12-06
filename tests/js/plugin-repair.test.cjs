@@ -56,6 +56,8 @@ test('Test is enabled after completion and disabled during prompts and tests', a
     await window.openPluginRepair('hello', 'mcp_tool');
     assert.equal(el('test').disabled, true);
     assert.equal(el('send').disabled, false);
+    assert.match(el('title').textContent, /Ask Pi or edit/);
+    assert.match(el('description').textContent, /latest Docker test results/);
     assert.match(el('original').textContent, /Original requirements/);
     el('input').value = 'Fix the greeting';
     api.post = async () => {
@@ -122,6 +124,7 @@ test('Closing and reopening ignores late responses and clears the API key', asyn
 test('Documents use Validate and the document conversation endpoints', async () => {
     const { api, window, el } = harness();
     await window.openPluginRepair('knowledge', 'rag_document');
+    assert.match(el('description').textContent, /latest validation results/);
     assert.equal(el('test').textContent, 'Validate');
     assert.equal(el('test').disabled, true);
     el('input').value = 'Expand the source notes';

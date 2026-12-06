@@ -16,7 +16,7 @@ Open **Recommendations → Artifact Generation** and choose **Create custom arti
 
 Open **Configuration → Artifacts** to see generated output. Tools and playbooks can
 be enabled for live sessions. **Documents & Reusable Assets** provides **Preview**,
-**Download ZIP**, **Validate**, and **Continue with Pi** for document formats.
+**Download ZIP**, **Validate**, and **Ask Pi or edit** for document formats.
 The preview displays source text without executing or rendering generated HTML.
 
 Storage locations:
@@ -50,7 +50,7 @@ its recorded source analysis before adding it to a knowledge base.
 
 ## Editing and rechecking
 
-**Continue with Pi** shows the original prompt and previous turns. Pi receives the current document, latest validation results, and your new instructions. After an edit, click **Validate** to refresh the report. RAG edits regenerate chunks automatically. Failed edits leave the previous artifact intact.
+**Ask Pi or edit** shows the original prompt and previous turns. Pi receives the current document, latest validation results, and your new instructions. After an edit, click **Validate** to refresh the report. RAG edits regenerate chunks automatically. Failed edits leave the previous artifact intact.
 
 ## Handoff to the separate evaluator
 
