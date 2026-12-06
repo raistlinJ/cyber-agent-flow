@@ -31,7 +31,7 @@ function harness() {
     };
     const window = {};
     vm.runInNewContext(readFileSync(join(__dirname, '../../static/js/plugin-repair.js'), 'utf8'), {
-        window, document: {
+        URL, window, document: {
             getElementById: element, createElement: () => new Element(), dispatchEvent() {},
             addEventListener: (event, callback) => { if (event === 'DOMContentLoaded') ready = callback; },
         },
@@ -46,7 +46,7 @@ function harness() {
         },
     });
     ready();
-    return { api, window, el: name => element(`plugin-repair-${name}`) };
+    return { api, window, element, el: name => element(`plugin-repair-${name}`) };
 }
 
 const settled = () => new Promise(resolve => setImmediate(resolve));
@@ -137,4 +137,35 @@ test('Documents use Validate and the document conversation endpoints', async () 
     el('test').trigger('click');
     await settled();
     assert.match(api.posts[1].url, /\/api\/artifacts\/rag_document\/knowledge\/validate$/);
+});
+
+
+test('Follow-up reuses the settings key only for the matching model route', async () => {
+    const { api, window, element, el } = harness();
+    element('ollama-url').value = 'https://model.test/v1';
+    element('provider-select').value = 'openai';
+    element('ssl-verify-toggle').checked = true;
+    element('api-key').value = 'settings-key';
+    api.state.base_url = 'https://model.test';
+    await window.openPluginRepair('hello', 'mcp_tool');
+    assert.match(el('key').placeholder, /CAF settings/);
+    async function send() {
+        el('input').value = 'Explain the output';
+        el('form').trigger('submit');
+        await settled();
+        return JSON.parse(api.posts.at(-1).options.body).api_key;
+    }
+    assert.equal(await send(), 'settings-key');
+    el('ssl').checked = false;
+    assert.equal(await send(), '');
+    el('ssl').checked = true;
+    el('provider').value = 'litellm';
+    assert.equal(await send(), '');
+    el('provider').value = 'openai';
+    el('url').value = 'https://model.test/another-service';
+    assert.equal(await send(), '');
+    el('url').value = 'https://other.test';
+    assert.equal(await send(), '');
+    el('key').value = 'explicit-key';
+    assert.equal(await send(), 'explicit-key');
 });

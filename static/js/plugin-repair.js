@@ -12,6 +12,30 @@ document.addEventListener('DOMContentLoaded', () => {
     const endpoint = () => kind === 'mcp_tool' ? `/api/plugins/mcp-tools/${encodeURIComponent(folder)}` : `/api/artifacts/${encodeURIComponent(kind)}/${encodeURIComponent(folder)}`;
     const checkLabel = () => kind === 'mcp_tool' ? 'Test' : 'Validate';
 
+    function modelEndpoint(value) {
+        try {
+            const url = new URL(value);
+            if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) return null;
+            return url.href.replace(/\/(?:v1\/?)?$/, '');
+        } catch {
+            return null;
+        }
+    }
+
+    function matchingSettingsKey() {
+        const endpoint = modelEndpoint(el('url').value);
+        if (!endpoint || endpoint !== modelEndpoint(document.getElementById('ollama-url').value)
+            || el('provider').value !== document.getElementById('provider-select').value
+            || el('ssl').checked !== document.getElementById('ssl-verify-toggle').checked) return '';
+        return document.getElementById('api-key').value.trim();
+    }
+
+    function updateKeyHint() {
+        el('key').placeholder = matchingSettingsKey() ? 'Using key from CAF settings' : 'Enter key if required by endpoint';
+    }
+
+    for (const field of ['provider', 'url', 'ssl']) el(field).addEventListener('input', updateKeyHint);
+
     function controls() {
         const testing = context?.test_report?.status === 'running';
         const busy = pending || context?.busy || testing;
@@ -68,6 +92,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 el('url').value = context.base_url;
                 el('model').value = context.model || '';
                 el('ssl').checked = context.ssl_verify;
+                updateKeyHint();
             }
             render();
             if (context.busy || context.test_report.status === 'running') {
@@ -132,7 +157,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!context || el('send').disabled || !el('input').value.trim()) return;
         const payload = {
             prompt: el('input').value, provider: el('provider').value, base_url: el('url').value, model: el('model').value,
-            api_key: el('key').value, ssl_verify: el('ssl').checked,
+            api_key: el('key').value.trim() || matchingSettingsKey(), ssl_verify: el('ssl').checked,
             revision: context.revision, artifact_sha256: context.artifact_sha256,
         };
         const currentSession = session;

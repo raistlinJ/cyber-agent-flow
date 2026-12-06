@@ -294,3 +294,31 @@ def test_local_tool_rejects_direct_network_and_process_code(source):
     files["summary.py"] = source
     with pytest.raises(ValueError, match="network or process|starts a process|dynamic execution"):
         validate_tool_files(files, require_tests=True, expected_name="nmap_xml_summary", local_files_only=True)
+
+
+def test_local_tool_followup_preserves_acceptance(tmp_path, monkeypatch):
+    target = tmp_path / "mcp_tools/nmap_xml_summary"
+    bundle = tool_bundle()
+    for name, content in bundle.items():
+        path = target / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+    messages = [{"role": "user", "content": "Summarize local XML."},
+                {"role": "assistant", "content": "Reads a supplied file."},
+                {"role": "user", "content": "Explain the file input in the README."}]
+    def refine(changes):
+        def complete(prompt, *args, **kwargs):
+            assert json.loads(prompt)["conversation"] == messages
+            return changes, "Updated."
+        monkeypatch.setattr(pi_generation, "_complete", complete)
+        return pi_generation.refine_artifact(target, messages, {}, fingerprint(target), "http://model.test",
+                                             None, "ripple", kind="mcp_tool")
+    refine({"README.md": "Supply a local XML file."})
+    assert (target / "README.md").read_text() == "Supply a local XML file."
+    for name in bundle.keys() - {"README.md"}:
+        assert (target / name).read_text() == bundle[name]
+    current = fingerprint(target)
+    for path in ("manifest.json", "tests/suite.json", "tests/fixtures/scan.xml"):
+        with pytest.raises(ValueError, match="fixed"):
+            refine({path: "changed contract"})
+        assert fingerprint(target) == current

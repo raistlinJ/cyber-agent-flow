@@ -158,3 +158,28 @@ def test_question_can_complete_without_modifying_files(conversation_app, monkeyp
     assert context["can_test"]
     assert "needs more evidence" in context["turns"][-1]["response"]
     assert document_fingerprint(target, "markdown") == original_sha
+
+
+@pytest.mark.parametrize("status", ["success", "failed"])
+def test_continue_saved_mcp_from_library(conversation_app, monkeypatch, status):
+    app, _, queued, _ = conversation_app
+    target = Path(app.PLUGINS_DIR) / "mcp_tools/hello"
+    target.mkdir(parents=True)
+    (target / "manifest.json").write_text(json.dumps({"name": "hello", "capability": "local_files"}))
+    record = {"job_id": "tool_generation", "run_id": "run_test", "asset_name": "hello", "safe_name": "hello",
+              "kind": "mcp_tool", "status": status, "model": "ripple", "generation": {"uses_saved_acceptance": True},
+              "generation_messages": [{"role": "user", "content": "Count records in a supplied file."}]}
+    app._write_plugin_job_record("run_test", record["job_id"], record)
+    monkeypatch.setattr(pi_generation, "_complete", lambda *args, **kwargs: ({}, "It counts local records."))
+    client = app.app.test_client()
+    url = "/api/plugins/mcp-tools/hello/conversation"
+    initial = client.get(url)
+    assert initial.status_code == 200
+    context = initial.get_json()
+    assert context["check_label"] == "Test" and context["root_job_id"] == record["job_id"]
+    assert client.post(url, json={"prompt": "What does this tool do?", "revision": context["revision"],
+                                  "artifact_sha256": context["artifact_sha256"]}).status_code == 202
+    queued.pop()()
+    completed = client.get(url).get_json()
+    assert completed["can_test"] and completed["turns"][-1]["response"] == "It counts local records."
+    assert completed["artifact_sha256"] == context["artifact_sha256"]

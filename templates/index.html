@@ -2063,19 +2063,20 @@
                 </div>
             </div>
 
-
-</body>
-
     <script src="{{ url_for('static', filename='js/keylogger.js', v=static_asset_version) }}"></script>
-    <dialog id="plugin-test-results-dialog" class="plugin-test-dialog">
-        <form method="dialog"><button class="btn btn-secondary" style="float:right;">Close</button></form>
-        <h3 id="plugin-test-results-title">Test Results</h3>
+    <dialog id="plugin-test-results-dialog" class="plugin-test-dialog" aria-labelledby="plugin-test-results-title">
+        <div class="plugin-dialog-heading">
+            <h3 id="plugin-test-results-title">Test Results</h3>
+            <form method="dialog"><button class="btn btn-secondary">Close</button></form>
+        </div>
         <pre id="plugin-test-results-content"></pre>
         <button type="button" id="plugin-tool-approve" class="btn btn-primary" hidden>Approve: files match recommendation</button>
     </dialog>
-    <dialog id="plugin-repair-dialog" class="plugin-test-dialog plugin-repair-dialog">
-        <form method="dialog"><button class="btn btn-secondary" style="float:right;">Close</button></form>
-        <h3 id="plugin-repair-title">Continue with Pi</h3>
+    <dialog id="plugin-repair-dialog" class="plugin-test-dialog plugin-repair-dialog" aria-labelledby="plugin-repair-title">
+        <div class="plugin-dialog-heading">
+            <h3 id="plugin-repair-title">Continue with Pi</h3>
+            <form method="dialog"><button class="btn btn-secondary">Close</button></form>
+        </div>
         <p id="plugin-repair-description" class="input-hint">Continue from the generation prompt and latest results.</p>
         <details><summary>Original generation prompt</summary><pre id="plugin-repair-original"></pre></details>
         <details><summary>Latest checks</summary><pre id="plugin-repair-results"></pre></details>
@@ -2102,9 +2103,11 @@
             </div>
         </form>
     </dialog>
-    <dialog id="generated-document-dialog" class="plugin-test-dialog">
-        <form method="dialog"><button class="btn btn-secondary" style="float:right;">Close</button></form>
-        <h3 id="generated-document-title">Artifact preview</h3>
+    <dialog id="generated-document-dialog" class="plugin-test-dialog" aria-labelledby="generated-document-title">
+        <div class="plugin-dialog-heading">
+            <h3 id="generated-document-title">Artifact preview</h3>
+            <form method="dialog"><button class="btn btn-secondary">Close</button></form>
+        </div>
         <label for="generated-document-files">File</label><select id="generated-document-files"></select>
         <pre id="generated-document-content"></pre>
     </dialog>
@@ -2117,4 +2120,5 @@
     <script src="{{ url_for('static', filename='js/gen-tool-cleanup.js', v=static_asset_version) }}"></script>
     <script src="{{ url_for('static', filename='js/recommendations.js', v=static_asset_version) }}"></script>
     <script src="{{ url_for('static', filename='js/watcher.js', v=static_asset_version) }}"></script>
+</body>
 </html>

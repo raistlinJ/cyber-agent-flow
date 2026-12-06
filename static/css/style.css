@@ -4103,7 +4103,9 @@ body.zen-mode .live-log-viewer {
 .plugin-test-status[data-status="passed"] { color: #4ade80; }
 .plugin-test-status[data-status="failed"], .plugin-test-status[data-status="error"] { color: #fb7185; }
 .plugin-test-status[data-status="outdated"], .plugin-test-status[data-status="blocked"] { color: #fbbf24; }
-.plugin-test-dialog { width: min(850px, 90vw); max-height: 85vh; padding: 1.5rem; color: var(--text-primary); background: var(--bg-secondary, #151a23); border: 1px solid var(--panel-border); border-radius: 12px; }
+.plugin-test-dialog { margin: auto; width: min(850px, 90vw); max-height: 85vh; max-height: 85dvh; overflow: auto; padding: 1.5rem; color: var(--text-primary); background: var(--bg-secondary, #151a23); border: 1px solid var(--panel-border); border-radius: 12px; }
+.plugin-dialog-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+.plugin-dialog-heading h3 { min-width: 0; overflow-wrap: anywhere; }
 .plugin-test-dialog::backdrop { background: rgba(0, 0, 0, 0.65); }
 .plugin-test-dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 65vh; overflow: auto; }
 .plugin-repair-dialog { width: min(950px, 92vw); }

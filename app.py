@@ -22,7 +22,7 @@ from gen_tool_tests import TestRun, TestBusyError, latest_report, tool_path, fin
 from local_acceptance import GUIDANCE as LOCAL_ACCEPTANCE_GUIDANCE, compile_brief, complete_local_briefs
 from tool_review import approve_tool, review_status, validate_selected_tools
 from pi_generation import (GenerationCancelled, PI_ARTIFACT_KINDS, generate_artifact, normalize_endpoint,
-                           pi_command, refine_artifact, require_document_kind, require_generation_kind)
+                           pi_command, refine_artifact, require_generation_kind)
 from pathlib import Path
 from tool_config import session_tools_path, validate_tools
 from artifact_catalog import ARTIFACT_TYPES, DOCUMENT_KINDS, infer_kind
@@ -2560,7 +2560,10 @@ def _plugin_conversation(name, kind="mcp_tool"):
         live_ids = set(_plugin_jobs)
     jobs = sorted((job for job in records.values() if job.get("kind") == kind and job.get("safe_name") == name),
                   key=lambda job: job.get("start_time") or "")
-    roots = [job for job in jobs if job.get("mode") != "interactive" and job.get("status") == "success"]
+    roots = [job for job in jobs if job.get("mode") != "interactive" and (
+        job.get("status") == "success" or
+        (kind == "mcp_tool" and (job.get("generation") or {}).get("uses_saved_acceptance"))
+    )]
     if not roots:
         raise ValueError("No completed generation prompt was found for this tool. Generate it from a recommendation first.")
     root = roots[-1]
@@ -2615,7 +2618,7 @@ def _plugin_refine_worker(record, messages, report, api_key):
 @app.route('/api/artifacts/<kind>/<name>/conversation', methods=['GET', 'POST'])
 def plugin_conversation(name, kind="mcp_tool"):
     try:
-        require_document_kind(kind)
+        require_generation_kind(kind)
         context = _plugin_conversation(name, kind)
         if request.method == 'GET':
             return jsonify(context)
@@ -2648,7 +2651,7 @@ def plugin_conversation(name, kind="mcp_tool"):
                   "generation_backend": "pi", "provider": provider, "model": model.strip(), "base_url": host,
                   "ssl_verify": _normalize_ssl_verify(data.get("ssl_verify", context["ssl_verify"])),
                   "user_prompt": prompt.strip(), "artifact_sha256": context["artifact_sha256"],
-                  "status": "running", "status_detail": "Pi is updating the document…", "start_time": datetime.now().isoformat()}
+                  "status": "running", "status_detail": "Pi is updating the artifact…", "start_time": datetime.now().isoformat()}
         target = os.path.abspath(_plugin_target_path(kind, name))
         with _plugin_jobs_lock:
             if target in _plugin_generation_targets or (kind == "mcp_tool" and latest_report(PLUGINS_DIR, name).get("status") == "running"):
