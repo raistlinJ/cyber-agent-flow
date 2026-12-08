@@ -2564,7 +2564,9 @@ class MCPSession:
                 self._save_messages()
 
     async def _chat_with_transient_retry(self, *, messages: list[dict], tools, options: dict, turn_label: str):
-        max_attempts = 2
+        max_attempts = int(os.environ.get("CAF_LLM_TRANSIENT_MAX_ATTEMPTS", "2"))
+        if not 1 <= max_attempts <= 10:
+            raise ValueError("CAF_LLM_TRANSIENT_MAX_ATTEMPTS must be between 1 and 10")
         for attempt in range(1, max_attempts + 1):
             try:
                 return await asyncio.to_thread(
@@ -2578,7 +2580,7 @@ class MCPSession:
                 if attempt >= max_attempts or not _is_transient_transport_error(exc):
                     raise
 
-                delay_seconds = 0.8 * attempt
+                delay_seconds = min(30, 2 ** attempt)
                 _emit(self.event_callback, "status", {
                     "message": f"Transient LLM connection issue during {turn_label}; retrying in {delay_seconds:.1f}s (attempt {attempt + 1}/{max_attempts}) …"
                 })
