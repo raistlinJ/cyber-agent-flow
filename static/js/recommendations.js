@@ -222,7 +222,9 @@
                     <span class="session-card-left">
                         <strong class="session-run-id">${escapeHtml(runId)}</strong>
                         <span class="session-meta">${analysis
-                            ? escapeHtml([analysis.start_time && new Date(analysis.start_time).toLocaleString(), analysis.model, analysis.job_id].filter(Boolean).join(' · '))
+                            ? escapeHtml([analysis.start_time && new Date(analysis.start_time).toLocaleString(), analysis.model,
+                                (analysis.ground_truth_sources || []).length ? `${analysis.ground_truth_sources.length} development reference(s)` : '',
+                                analysis.job_id].filter(Boolean).join(' · '))
                             : 'Earlier session artifacts · source analysis unavailable'}</span>
                     </span>
                     <i class="ph ph-caret-down recommendation-session-chevron" aria-hidden="true"></i>

@@ -1848,6 +1848,12 @@
                             </div>
                         </div>
                         <div class="input-group">
+                            <label for="analysis-ground-truth-files">Ground truth for artifact development (optional)</label>
+                            <input type="file" id="analysis-ground-truth-files" multiple
+                                   accept=".txt,.md,.json,.jsonl,.yaml,.yml,.csv,.xml">
+                            <span class="input-hint">Attach up to 8 text files (128 KiB total). CAF uses them only to compare expected behavior with observed evidence; they are not added to the session or a trial helper.</span>
+                        </div>
+                        <div class="input-group">
                             <label>Analysis Outputs</label>
                             <div class="analysis-output-grid">
                                 <label class="checkbox-container analysis-output-option analysis-output-option-static">

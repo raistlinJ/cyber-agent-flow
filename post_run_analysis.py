@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
+from analysis_ground_truth import validate as validate_ground_truth, provenance as ground_truth_provenance
 
 
 MAX_INPUT_BYTES = 4 * 1024 * 1024
@@ -54,9 +55,9 @@ def _load_input(path: Path) -> dict:
     if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_INPUT_BYTES:
         raise ValueError("Invalid post-run analysis input")
     value = json.loads(path.read_text())
-    if not isinstance(value, dict) or set(value) != {
-        "run_id", "transcript", "annotations", "tool_calls", "metadata", "model"
-    }:
+    if not isinstance(value, dict) or set(value) - {
+        "run_id", "transcript", "annotations", "tool_calls", "metadata", "model", "ground_truth_artifacts"
+    } or not {"run_id", "transcript", "annotations", "tool_calls", "metadata", "model"} <= set(value):
         raise ValueError("Invalid post-run analysis fields")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", value["run_id"]):
         raise ValueError("Invalid analysis run ID")
@@ -66,6 +67,7 @@ def _load_input(path: Path) -> dict:
         raise ValueError("Invalid tool-call evidence")
     if not isinstance(value["metadata"], dict) or not isinstance(value["model"], dict):
         raise ValueError("Invalid analysis metadata")
+    value["ground_truth_artifacts"] = validate_ground_truth(value.get("ground_truth_artifacts"))
     model = value["model"]
     if set(model) != {"provider", "name", "url", "ssl_verify", "api_key_env"}:
         raise ValueError("Invalid analysis model fields")
@@ -112,6 +114,8 @@ def run(input_path: Path, output_path: Path, *, include_trial_helper: bool = Tru
             ollama_url_override=model["url"],
             model_override=model["name"],
             analysis_outputs=outputs,
+            ground_truth_artifacts=[{"name": item["name"], "content": item["content"]}
+                                    for item in value["ground_truth_artifacts"]],
             **({"draft_callback": lambda text: caf_app._atomic_write_text(str(draft_path), text)}
                if draft_path is not None else {}),
             api_key_override=api_key,
@@ -127,6 +131,7 @@ def run(input_path: Path, output_path: Path, *, include_trial_helper: bool = Tru
         "analysis": response,
         "input_sha256": hashlib.sha256(input_path.read_bytes()).hexdigest(),
         "analysis_sha256": hashlib.sha256(response.encode()).hexdigest(),
+        "ground_truth_sources": ground_truth_provenance(value["ground_truth_artifacts"]),
     }
     if include_trial_helper:
         payload["helper"] = extract_trial_helper(response)

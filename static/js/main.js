@@ -39,6 +39,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const apiKeyInput = document.getElementById('api-key');
     const analysisSslVerifyToggle = document.getElementById('analysis-ssl-verify-toggle');
     const analysisApiKeyInput = document.getElementById('analysis-api-key');
+    const analysisGroundTruthFiles = document.getElementById('analysis-ground-truth-files');
     const maxTurnsInput = document.getElementById('max-turns');
     const toolTimeoutInput = document.getElementById('tool-timeout');
     const toolNoTimeout = document.getElementById('tool-no-timeout');
@@ -1531,6 +1532,7 @@ document.addEventListener('DOMContentLoaded', () => {
         _analysisConfigOptions = { includeSpan, fixedSpan };
         analysisConfigTitle.innerHTML = `<i class="ph ph-brain"></i> ${escapeHtml(title)}`;
         analysisConfigDescription.textContent = description;
+        if (analysisGroundTruthFiles) analysisGroundTruthFiles.value = '';
         confirmAnalysisConfigBtn.textContent = confirmLabel;
         analysisProviderSelect.value = normalizeProvider(suggestedProvider);
         analysisOllamaUrlInput.value = suggestedUrl || ollamaUrlInput.value.trim() || providerDefaultUrl(suggestedProvider);
@@ -1584,7 +1586,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
-    confirmAnalysisConfigBtn.addEventListener('click', () => {
+    confirmAnalysisConfigBtn.addEventListener('click', async () => {
         const ollamaUrl = analysisOllamaUrlInput.value.trim();
         const provider = normalizeProvider(analysisProviderSelect?.value);
         const apiKey = providerUsesApiKey(provider) ? (analysisApiKeyInput?.value.trim() || '') : '';
@@ -1605,8 +1607,24 @@ document.addEventListener('DOMContentLoaded', () => {
             showAlert('Fetch models and select one before running analysis.', 'error');
             return;
         }
-
-        closeAnalysisConfigModal({ ollama_url: ollamaUrl, provider, api_key: apiKey, ssl_verify: sslVerify, model, span, analysis_outputs });
+        const files = Array.from(analysisGroundTruthFiles?.files || []);
+        if (files.length > 8 || files.reduce((total, file) => total + file.size, 0) > 128 * 1024
+            || files.some(file => file.size > 64 * 1024)) {
+            showAlert('Ground truth supports up to 8 text files, 64 KiB each and 128 KiB total.', 'error');
+            return;
+        }
+        let ground_truth_artifacts;
+        try {
+            ground_truth_artifacts = await Promise.all(files.map(async file => ({
+                name: file.name,
+                content: new TextDecoder('utf-8', {fatal: true}).decode(await file.arrayBuffer()),
+            })));
+        } catch (_) {
+            showAlert('Ground truth files must be UTF-8 text.', 'error');
+            return;
+        }
+        closeAnalysisConfigModal({ ollama_url: ollamaUrl, provider, api_key: apiKey, ssl_verify: sslVerify,
+            model, span, analysis_outputs, ground_truth_artifacts });
     });
 
     cancelAnalysisConfigBtn.addEventListener('click', () => closeAnalysisConfigModal(null));
@@ -4606,6 +4624,8 @@ document.addEventListener('DOMContentLoaded', () => {
         analysisJobsList.innerHTML = filteredJobs.map(job => {
             const requestedOutputs = Array.isArray(job.analysis_outputs) ? job.analysis_outputs : [];
             const outputLabels = ['Core Efficiency Review', ...requestedOutputs.map(formatAnalysisOutputLabel)];
+            const groundTruthNames = Array.isArray(job.ground_truth_sources)
+                ? job.ground_truth_sources.map(source => source.name).filter(Boolean) : [];
             const completionPathLabel = formatAnalysisCompletionPath(job.completion_path);
             const date = new Date(job.start_time).toLocaleString();
             const statusClass = `status-${job.status}`;
@@ -4676,6 +4696,10 @@ document.addEventListener('DOMContentLoaded', () => {
                             ${outputLabels.map(label => `<span class="job-output-chip">${escapeHtml(label)}</span>`).join('')}
                         </div>
                     </div>
+                    ${groundTruthNames.length ? `<div class="job-attempt-summary">
+                        <span class="job-output-summary-label">Development references</span>
+                        <span class="job-attempt-chip">${escapeHtml(groundTruthNames.join(', '))}</span>
+                    </div>` : ''}
                     ${completionPathLabel ? `
                         <div class="job-attempt-summary">
                             <span class="job-output-summary-label">Completion Path</span>

@@ -56,3 +56,29 @@ def test_standalone_brief_does_not_depend_on_trial_helper(tmp_path, monkeypatch)
     saved = json.loads(output.read_text())
     assert saved["analysis"] == "Recommendations from the model"
     assert "helper" not in saved
+
+
+def test_private_artifact_reaches_brief_only_analysis(tmp_path, monkeypatch):
+    import json
+    import sys
+    from pathlib import Path
+    from types import SimpleNamespace
+    from post_run_analysis import run
+
+    def analyze(*args, ground_truth_artifacts, analysis_outputs, **kwargs):
+        assert ground_truth_artifacts == [{"name": "solution.md", "content": "Expected proof"}]
+        assert "trial_helper" not in analysis_outputs
+        return {"response": "Development finding"}
+    monkeypatch.setitem(sys.modules, "app", SimpleNamespace(_perform_llm_analysis=analyze))
+    source = tmp_path / "input.json"
+    source.write_text(json.dumps({
+        "run_id": "test", "transcript": "Observed proof", "annotations": "", "tool_calls": [],
+        "metadata": {}, "model": {"provider": "openai", "name": "fixture", "url": "https://example.invalid",
+                                  "ssl_verify": True, "api_key_env": ""},
+        "ground_truth_artifacts": [{"name": "solution.md", "content": "Expected proof"}],
+    }))
+    output = tmp_path / "output.json"
+    run(source, output, include_trial_helper=False)
+    result = json.loads(output.read_text())
+    assert result["ground_truth_sources"][0]["name"] == "solution.md"
+    assert "Expected proof" not in output.read_text()

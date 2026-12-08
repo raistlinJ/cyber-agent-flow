@@ -22,6 +22,8 @@ from timestamp_utils import now_timestamp
 from durable_event_store import DurableEventStore
 from gen_tool_tests import TestRun, TestBusyError, latest_report, tool_path, fingerprint, acquire_test_lock, report_folder, saved_report_path, REPORT_ID
 from local_acceptance import GUIDANCE as LOCAL_ACCEPTANCE_GUIDANCE, compile_brief, complete_local_briefs
+from analysis_ground_truth import (validate as validate_ground_truth, provenance as ground_truth_provenance,
+                                   prompt as ground_truth_prompt, redact_answers as redact_ground_truth_answers)
 from tool_review import approve_tool, review_status, validate_selected_tools
 from pi_generation import (GenerationCancelled, PI_ARTIFACT_KINDS, generate_artifact, normalize_endpoint,
                            pi_command, refine_artifact, require_generation_kind)
@@ -337,7 +339,7 @@ def _redacted_payload_snapshot(data) -> dict | str:
     snapshot = {}
     for key, value in data.items():
         normalized_key = str(key).lower()
-        if normalized_key in {'api_key', 'api_token', 'authorization', 'x-api-key'}:
+        if normalized_key in {'api_key', 'api_token', 'authorization', 'x-api-key', 'ground_truth_artifacts'}:
             snapshot[key] = '[redacted]'
             continue
 
@@ -1050,6 +1052,7 @@ def _build_analysis_evidence_digest(transcript: str, annotations: str, tool_reco
 
 
 def _analysis_response_is_valid(response_text: str, span_req: str, analysis_outputs=None, meaningful_evidence: bool = False) -> bool:
+    response_text = _canonical_asset_fields(response_text)
     text = (response_text or "").strip().lower()
     if not text:
         return False
@@ -4645,10 +4648,20 @@ def download_session_archive(run_id):
     )
 
 
+def _canonical_asset_fields(text):
+    """Accept Markdown emphasis around model-authored recommendation labels."""
+    return re.sub(
+        r"(?im)^([ \t]*-[ \t]*)\*\*(Type|Name|Execution Capability|Problem|Expected Gain|Build Recommendation|Test Recommendation|AI Scaffolding Details):\*\*",
+        lambda match: match.group(1) + match.group(2) + ":",
+        text or "",
+    )
+
+
 def _analysis_briefs(response_text, *, skip_invalid=False):
     briefs = {}
     if not response_text:
         return briefs
+    response_text = _canonical_asset_fields(response_text)
     pattern = re.compile(
         r"- Type:[ \t]*(.*?)\n- Name:[ \t]*(.*?)\n(?:- Execution Capability:[ \t]*(.*?)\n)?- Problem:[ \t]*(.*?)\n- Expected Gain:[ \t]*(.*?)\n"
         r"(?:- Build Recommendation:[ \t]*(.*?)\n)?(?:- Test Recommendation:[ \t]*(.*?)\n)?"
@@ -4713,8 +4726,14 @@ def analyze_session(run_id):
         abort(404, description="Session not found.")
 
     data = request.json or {}
+    try:
+        ground_truth_artifacts = validate_ground_truth(data.get("ground_truth_artifacts"))
+    except ValueError as exc:
+        return jsonify({"success": False, "error": str(exc)}), 400
     span_req = data.get("span", "Entire Session")
     analysis_outputs = _normalize_analysis_outputs(data.get("analysis_outputs"))
+    if ground_truth_artifacts and "trial_helper" in analysis_outputs:
+        return jsonify({"success": False, "error": "Private ground truth is available for artifact development, not trial helpers."}), 400
     ollama_url_override = (data.get("ollama_url") or "").strip() or None
     raw_provider = data.get("provider")
     llm_provider_override = _normalize_llm_provider(raw_provider) if raw_provider is not None else None
@@ -4745,6 +4764,7 @@ def analyze_session(run_id):
         "run_id": run_id,
         "span": span_req,
         "analysis_outputs": analysis_outputs,
+        "ground_truth_sources": ground_truth_provenance(ground_truth_artifacts),
         "ollama_url": ollama_url_override,
         "llm_provider": llm_provider_override,
         "ssl_verify": ssl_verify_override,
@@ -4786,6 +4806,8 @@ def analyze_session(run_id):
                 ssl_verify_override=ssl_verify_override,
                 model_override=model_override,
                 analysis_outputs=analysis_outputs,
+                ground_truth_artifacts=[{"name": item["name"], "content": item["content"]}
+                                        for item in ground_truth_artifacts],
                 progress_callback=_job_progress,
                 cancel_check=_job_cancelled,
             )
@@ -4825,7 +4847,7 @@ def analyze_session(run_id):
     threading.Thread(target=_job_wrapper, daemon=True).start()
     return jsonify({"success": True, "job_id": job_id})
 
-def _perform_llm_analysis(run_id, span_req, ollama_url_override=None, model_override=None, analysis_outputs=None, api_key_override=None, llm_provider_override=None, ssl_verify_override=None, progress_callback=None, cancel_check=None, draft_callback=None):
+def _perform_llm_analysis(run_id, span_req, ollama_url_override=None, model_override=None, analysis_outputs=None, api_key_override=None, llm_provider_override=None, ssl_verify_override=None, progress_callback=None, cancel_check=None, draft_callback=None, ground_truth_artifacts=None):
     """Internal helper to do the actual provider-specific LLM work."""
 
     def _check_cancelled():
@@ -4851,6 +4873,19 @@ def _perform_llm_analysis(run_id, span_req, ollama_url_override=None, model_over
         llm_provider_override,
         ssl_verify_override,
     )
+    ground_truth = validate_ground_truth(ground_truth_artifacts)
+    if ground_truth:
+        if "trial_helper" in request_data["analysis_outputs"]:
+            raise ValueError("Private ground truth is available for artifact development, not trial helpers.")
+        request_data["system_prompt"] += (
+            "\nPrivate ground truth is development context. Separate intended results from observed execution. "
+            "For each unfinished step, state the expected evidence, observed evidence, missing action or result, "
+            "and whether the blocker is participant behavior, tool capability, lab availability, or evaluation error. "
+            "Tie each proposed artifact and its acceptance cases to that gap. A local-file substitute cannot "
+            "complete a recommendation that requires host commands or live network actions. Use synthetic "
+            "fixture values and keep literal private answers out of all generated briefs.\n"
+        )
+        request_data["user_prompt"] += ground_truth_prompt(ground_truth)
     prompt_chars = len(str(request_data.get("system_prompt") or "")) + len(str(request_data.get("user_prompt") or ""))
     requested_outputs = request_data.get("analysis_outputs") or []
     outputs_label = ", ".join(requested_outputs) if requested_outputs else "core review"
@@ -4972,6 +5007,9 @@ def _perform_llm_analysis(run_id, span_req, ollama_url_override=None, model_over
     if not _analysis_response_is_valid(response_text, span_req, request_data.get("analysis_outputs"), request_data.get("meaningful_evidence", False)):
         raise ValueError("Analysis did not satisfy the required format after initial, rewrite, and fallback passes.")
 
+    response_text = _canonical_asset_fields(response_text)
+    if ground_truth:
+        response_text = redact_ground_truth_answers(response_text, ground_truth)
     if draft_callback is not None:
         draft_callback(response_text)
     if "tooling_assets" in (request_data.get("analysis_outputs") or []):
@@ -4988,9 +5026,16 @@ def _perform_llm_analysis(run_id, span_req, ollama_url_override=None, model_over
             _check_cancelled()
             return _analysis_extract_response_text(request_data["llm_provider"], _to_json_safe(result)) or ""
         response_text = complete_local_briefs(response_text, draft_cases)
+        if ground_truth:
+            response_text = redact_ground_truth_answers(response_text, ground_truth)
 
     _progress("Finalizing analysis result")
     safe_request_data = {k: v for k, v in request_data.items() if k != "api_key"}
+    if ground_truth:
+        # Job records and their downloads are not a private-reference store.
+        safe_request_data.pop("user_prompt", None)
+        safe_request_data.pop("system_prompt", None)
+        safe_request_data["ground_truth_sources"] = ground_truth_provenance(ground_truth)
     return {
         **safe_request_data,
         "completion_path": completion_path,
