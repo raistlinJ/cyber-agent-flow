@@ -35,7 +35,7 @@ def test_pi_stream_uses_selected_provider_and_model(tmp_path, provider, path, so
     bundle = json.dumps({"files": {"document.md": "# Fixture\nChecks passed."}, "summary": "Document saved"})
 
     if source_only:
-        bundle = "```python\nprint('fixture')\n```"
+        bundle = "```python\nprint('fixture')\n```\n\nThe source is complete."
 
     class Endpoint(BaseHTTPRequestHandler):
         def do_POST(self):
@@ -89,7 +89,9 @@ def test_pi_stream_uses_selected_provider_and_model(tmp_path, provider, path, so
     assert body["model"] == "configured-model" and not body.get("tools")
     if source_only:
         assert "response_format" not in body
+        assert body["max_tokens"] == 16384
     else:
+        assert body["max_tokens"] == 8192
         assert (target / "document.md").read_text() == "# Fixture\nChecks passed."
 
 

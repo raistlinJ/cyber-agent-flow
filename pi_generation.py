@@ -187,7 +187,10 @@ def _complete(prompt, provider, host, api_key, model, ssl_verify, cancel_check, 
                          else "Pi did not return a valid model result.")
     text = result.get("text") or ""
     if system_prompt == SAVED_CASES_PROMPT:
-        fence = re.fullmatch(r"\s*```(?:python|py)?[ \t]*\n(.*?)\n```\s*", text, re.I | re.S)
+        # Some models append an explanation after the complete fenced source.
+        # Keep only the source block; normal Python validation and the frozen
+        # Docker acceptance cases still decide whether it is usable.
+        fence = re.match(r"\s*```(?:python|py)?[ \t]*\n(.*?)\n```(?:\s|$)", text, re.I | re.S)
         return {"tool.py": fence.group(1) if fence else text}, ""
     fenced = re.fullmatch(r"\s*```(?:json)?\s*(.*?)\s*```\s*", text, re.DOTALL | re.IGNORECASE)
     try:
