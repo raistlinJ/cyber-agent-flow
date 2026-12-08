@@ -2387,9 +2387,13 @@ class MCPSession:
         # Configure model client
         provider_name = _normalize_provider_name(self.llm_provider)
         if provider_name in {"litellm", "openai"}:
+            request_timeout = int(os.environ.get("CAF_LLM_REQUEST_TIMEOUT_SECONDS", "90"))
+            if not 1 <= request_timeout <= 3600:
+                raise ValueError("CAF_LLM_REQUEST_TIMEOUT_SECONDS must be between 1 and 3600")
             self._client = _LiteLLMClient(
                 host=self.ollama_url,
                 headers=self._client_headers() or {},
+                timeout=request_timeout,
                 verify=self.ssl_verify,
             )
         elif provider_name == "claude":
